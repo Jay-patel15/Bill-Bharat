@@ -88,8 +88,9 @@ export default function CustomersPage() {
     [c.name, c.email, c.phone, c.gstNumber].some((f) => (f || "").toLowerCase().includes(search.toLowerCase()))
   );
 
-  const totalGlobalBilled = sales.reduce((sum, s) => sum + Number(s.total || 0), 0);
-  const totalGlobalReceived = sales.reduce((sum, s) => sum + Number(s.amountPaid || 0), 0);
+  const taxInvoices = sales.filter((s) => (s.documentType || "Tax Invoice") === "Tax Invoice");
+  const totalGlobalBilled = taxInvoices.reduce((sum, s) => sum + Number(s.total || 0), 0);
+  const totalGlobalReceived = taxInvoices.reduce((sum, s) => sum + Number(s.amountPaid || 0), 0);
   const totalGlobalInvested = purchases.reduce((sum, p) => sum + Number(p.total || 0), 0);
 
   return (
@@ -136,7 +137,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           filtered.map((c) => {
-            const customerSales = sales.filter(s => s.customerId === c.id);
+            const customerSales = taxInvoices.filter(s => s.customerId === c.id);
             const customerPurchases = purchases.filter(p => p.customerId === c.id);
             
             const billed = customerSales.reduce((sum, s) => sum + Number(s.total || 0), 0);

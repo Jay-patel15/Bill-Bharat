@@ -8,10 +8,10 @@ BillBharat is a billing app for your business. It makes GST invoices, keeps your
 
 - **GST invoices:** Tax Invoice, Quotation, Proforma, Purchase Order and Delivery Challan, with CGST+SGST or IGST chosen by state.
 - **Invoice print:** a full A4 GST invoice with your logo, bank details, terms and signature area. Long bills continue on the next page.
-- **Customers and items:** keep your customers, and your products with price, GST rate and unit.
+- **Customers, suppliers and items:** keep your customers and suppliers (add suppliers directly from **Purchases → + New supplier** or while billing), and your products with optional description, price, GST rate and unit.
 - **Stock:** sales take stock out, purchases put it in. Negative stock is shown in red.
 - **Electrical work with parts:** bill one amount for the work while the parts come out of stock.
-- **Purchases:** record supplier bills by hand, or let the AI reader fill one in from a photo or PDF (optional).
+- **Purchases & Purchase Orders:** record supplier bills by hand or let the AI reader fill one from a photo or PDF, and send rate-free Purchase Orders to any supplier with a Project Ship-To address.
 - **Payments:** part or full payments on invoices and bills. The status updates by itself.
 - **Lump-sum payments:** one amount settles a customer's or a supplier's oldest bills first. You see the split before you save.
 - **Print preview:** check an invoice or statement before printing, and save the PDF wherever you choose.
@@ -37,8 +37,9 @@ BillBharat is a billing app for your business. It makes GST invoices, keeps your
 
 1. Press **F8** (or open **Sales → New**).
 2. Pick the type: Tax Invoice, Quotation, Proforma, Purchase Order or Delivery Challan.
-3. Pick the customer, add items, and check the total.
-4. Press **Save**. The invoice number is filled in for you.
+3. Pick the party (customer, supplier on Purchase Orders, or either on Quotations), add items (product descriptions auto-fill from Inventory and can be edited manually), and check the summary.
+4. For a **Purchase Order**, pick the **Supplier (Receiver)** and enter the **Ship To (Project Address)**; POs carry no rates, taxes or `Paid`/`Unpaid` status.
+5. Press **Save**. The document number is filled in for you.
 
 Saving a sale takes stock out. Deleting the sale puts it back.
 

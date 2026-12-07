@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { api, useCompany } from "@/components/company-context";
 import { GST_SLABS, gstStateFromGstin } from "@/lib/gst";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,8 @@ export const OPEN_QUICK_CREATE = "bb:quick-create";
 
 const BLANK = {
   customer: { name: "", phone: "", gstNumber: "", address: "" },
-  item: { name: "", hsnCode: "", unit: "PCS", sellingPrice: "", gstRate: 18 }
+  supplier: { name: "", phone: "", gstNumber: "", address: "" },
+  item: { name: "", description: "", hsnCode: "", unit: "PCS", sellingPrice: "", gstRate: 18 }
 };
 
 /** Alt+C: create a customer or an item without leaving the current screen. */
@@ -38,10 +39,11 @@ export function QuickCreate() {
     e.preventDefault();
     setSaving(true); setError("");
     try {
-      const body = kind === "customer"
+      const body = kind === "customer" || kind === "supplier"
         ? { ...form, stateCode: gstStateFromGstin(form.gstNumber.trim()) || active?.stateCode || "" }
         : { ...form, sellingPrice: Number(form.sellingPrice) || 0, gstRate: Number(form.gstRate) };
-      const record = await api(kind === "customer" ? "/api/customers" : "/api/inventory", { method: "POST", body: JSON.stringify({ ...body, companyId: active?.id }) });
+      const endpoint = kind === "customer" ? "/api/customers" : kind === "supplier" ? "/api/suppliers" : "/api/inventory";
+      const record = await api(endpoint, { method: "POST", body: JSON.stringify({ ...body, companyId: active?.id }) });
       window.dispatchEvent(new CustomEvent(MASTER_CREATED, { detail: { kind, record } }));
       setOpen(false);
     } catch (err) {
@@ -55,16 +57,16 @@ export function QuickCreate() {
   return (
     <Dialog open={open} onClose={() => setOpen(false)} title="Quick create (Alt+C)">
       <div className="mb-3 flex gap-2" role="tablist">
-        {["customer", "item"].map((k) => (
+        {["customer", "supplier", "item"].map((k) => (
           <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => switchKind(k)}
             className={cn("rounded-md border px-3 py-1 text-sm capitalize", kind === k ? "bg-primary text-primary-foreground" : "hover:bg-accent")}>
-            {k === "customer" ? "Customer / ledger" : "Item"}
+            {k === "customer" ? "Customer" : k === "supplier" ? "Supplier" : "Item"}
           </button>
         ))}
       </div>
       <form onSubmit={submit} className="space-y-3">
         <Field label="Name"><Input required autoFocus value={form.name} onChange={set("name")} /></Field>
-        {kind === "customer" ? (
+        {kind === "customer" || kind === "supplier" ? (
           <>
             <Field label="GSTIN (optional)"><Input value={form.gstNumber} onChange={set("gstNumber")} /></Field>
             <Field label="Phone"><Input value={form.phone} onChange={set("phone")} /></Field>
@@ -78,6 +80,11 @@ export function QuickCreate() {
             <Field label="GST %">
               <Select value={form.gstRate} onChange={set("gstRate")}>{GST_SLABS.map((r) => <option key={r} value={r}>{r}%</option>)}</Select>
             </Field>
+            <div className="col-span-2">
+              <Field label="Product description (optional)">
+                <Textarea rows={2} placeholder="Specs, brand, or model details" value={form.description || ""} onChange={set("description")} />
+              </Field>
+            </div>
           </div>
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}

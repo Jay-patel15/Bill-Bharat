@@ -5,7 +5,7 @@ import { Plus, Pencil, Trash2, GitMerge, Download, Upload, AlertTriangle, CheckC
 import * as XLSX from "xlsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input, Field, Select } from "@/components/ui/input";
+import { Input, Field, Select, Textarea } from "@/components/ui/input";
 import { Table, TD, TH, THead, TR } from "@/components/ui/table";
 import { VirtualTBody } from "@/components/ui/virtual-tbody";
 import { Dialog } from "@/components/ui/dialog";
@@ -20,7 +20,7 @@ import { NoCompanySelected } from "@/components/empty-state";
 
 
 const empty = {
-  name: "", sku: "", barcode: "", category: "", purchasePrice: 0, sellingPrice: 0,
+  name: "", description: "", sku: "", barcode: "", category: "", purchasePrice: 0, sellingPrice: 0,
   gstRate: 18, quantity: 0, lowStockThreshold: 0, unit: "PCS", hsnCode: ""
 };
 
@@ -109,6 +109,7 @@ export default function InventoryPage() {
   function downloadStockReport() {
     const rows = stock.map((it) => ({
       "Name":               it.name,
+      "Description":        it.description || "",
       "SKU":                it.sku || "",
       "Barcode":            it.barcode || "",
       "Category":           it.category || "",
@@ -140,7 +141,7 @@ export default function InventoryPage() {
   }
 
   const filtered = stock.filter((it) =>
-    [it.name, it.sku, it.barcode, it.category, it.hsnCode].some((f) => (f || "").toLowerCase().includes(search.toLowerCase()))
+    [it.name, it.description, it.sku, it.barcode, it.category, it.hsnCode].some((f) => (f || "").toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -195,8 +196,13 @@ export default function InventoryPage() {
                   return (
                     <TR key={it.id}>
                       <TD className="font-medium">
-                        {it.name}
-                        {it.category ? <span className="ml-2 text-xs text-muted-foreground">{it.category}</span> : null}
+                        <div>
+                          {it.name}
+                          {it.category ? <span className="ml-2 text-xs text-muted-foreground">{it.category}</span> : null}
+                        </div>
+                        {it.description ? (
+                          <div className="text-xs font-normal italic text-muted-foreground whitespace-pre-line mt-0.5">{it.description}</div>
+                        ) : null}
                       </TD>
                       <TD>{it.sku || "—"}</TD>
                       <TD className="hidden md:table-cell">{it.hsnCode || "—"}</TD>
@@ -257,6 +263,16 @@ export default function InventoryPage() {
         <form id="inv-form" onSubmit={onSubmit} className="grid gap-4 md:grid-cols-2">
           <Field label="Name *"><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="SKU"><Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></Field>
+          <div className="md:col-span-2">
+            <Field label="Product description (optional)" hint="Auto-fills under the item name on invoices, quotations, and POs.">
+              <Textarea
+                rows={2}
+                placeholder={"e.g. Cp-Plus 16ch Nvr\nSpecs, brand, or model details"}
+                value={form.description || ""}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </Field>
+          </div>
           <Field label="Barcode"><Input value={form.barcode || ""} onChange={(e) => setForm({ ...form, barcode: e.target.value })} /></Field>
           <Field label="HSN code"><Input value={form.hsnCode} onChange={(e) => setForm({ ...form, hsnCode: e.target.value })} /></Field>
           <Field label="Category"><Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></Field>

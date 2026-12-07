@@ -2,7 +2,7 @@ import { fail, ok, readBody, withUser } from "@/lib/api";
 import { assertCompanyAccess, getCompanyIdFromRequest, findById, findOne, findWhere, insert, transaction, getSetting } from "@/lib/db";
 import { checkConsumables, moveStock } from "@/lib/consumables";
 import { mergeTemplate, templateKey } from "@/lib/invoice-template";
-import { priceSale, syncSellingRates, quoteStatusFor, quoteToConvert, markConverted } from "@/lib/sales";
+import { priceSale, resolveSaleParty, syncSellingRates, quoteStatusFor, quoteToConvert, markConverted } from "@/lib/sales";
 import { getDocumentType, nextInvoiceNumber, formatInvoiceNotes, parseInvoiceNotes, localDate } from "@/lib/utils";
 import { recordSaleAccounting, addPayment } from "@/lib/accounting";
 import { saleSchema } from "@/lib/validations";
@@ -34,15 +34,19 @@ export async function POST(req) {
       }
       const data = parse.data;
 
-      const customer = await findById("customers", data.customerId);
-      if (!customer || customer.companyId !== companyId) return fail("Invalid customer", 400);
-
-
       const docType = getDocumentType(data.documentType || "Tax Invoice");
+      const { kind, party } = await resolveSaleParty(companyId, {
+        customerId: data.customerId,
+        supplierId: data.supplierId
+      });
+      if (docType.affectsOutstanding && kind !== "customer") {
+        return fail("A Tax Invoice requires a customer", 400);
+      }
+
       // Saving a quotation as an invoice: the quotation is marked Converted in the same transaction below.
       const fromQuote = body.convertFromId ? await quoteToConvert(body.convertFromId, companyId) : null;
       if (fromQuote && docType.value !== "Tax Invoice") return fail("A quotation converts to a Tax Invoice", 400);
-      const computed = priceSale({ company, customer, docType, items: data.items || [], discount: data.discount || 0 });
+      const computed = priceSale({ company, party, docType, items: data.items || [], discount: data.discount || 0 });
 
       for (const it of computed.items) {
         if (it.consumablesUsed.length && docType.value !== "Tax Invoice") return fail("Consumables are only recorded on a Tax Invoice", 400);
@@ -69,7 +73,8 @@ export async function POST(req) {
 
         const created = await insert("sales", {
           companyId,
-          customerId: customer.id,
+          customerId: kind === "customer" ? party.id : null,
+          supplierId: kind === "supplier" ? party.id : null,
           documentType: docType.value,
           invoiceNumber,
           invoiceDate: data.invoiceDate || localDate(),
@@ -82,8 +87,14 @@ export async function POST(req) {
           igst: computed.igst,
           total: computed.grandTotal,
           // Bills take their paid amount from payment rows (below); other documents keep the figure as typed.
-          amountPaid: docType.affectsOutstanding || docType.value === "Quotation" ? 0 : paidNow,
-          status: docType.affectsOutstanding ? "Unpaid" : docType.value === "Quotation" ? quoteStatusFor(data.status) : (data.status || "Unpaid"),
+          amountPaid: docType.affectsOutstanding || docType.value === "Quotation" || docType.value === "Purchase Order" ? 0 : paidNow,
+          status: docType.affectsOutstanding
+            ? "Unpaid"
+            : docType.value === "Quotation"
+              ? quoteStatusFor(data.status)
+              : docType.value === "Purchase Order"
+                ? ""
+                : (data.status || "Unpaid"),
           notes: finalNotes,
           pdfUrl: ""
         });
@@ -93,7 +104,7 @@ export async function POST(req) {
         if (docType.value === "Tax Invoice") await syncSellingRates(companyId, computed.items, user.id);
 
         if (!docType.affectsOutstanding) return created;
-        await recordSaleAccounting(created, customer.name);
+        await recordSaleAccounting(created, party.name);
         if (paidNow > 0) {
           return (await addPayment("SALE", created, {
             amount: paidNow, date: created.invoiceDate, notes: `Paid at billing, ${invoiceNumber}`

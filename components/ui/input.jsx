@@ -1,18 +1,73 @@
-import { forwardRef } from "react";
+"use client";
+import { forwardRef, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-export const Input = forwardRef(function Input({ className, type = "text", onFocus, ...props }, ref) {
+export const Input = forwardRef(function Input({ className, type = "text", value, onChange, onFocus, onBlur, ...props }, ref) {
+  const isNumber = type === "number";
+  const isControlledNumber = isNumber && value !== undefined;
+  const [text, setText] = useState(() => (value === null || value === undefined ? "" : String(value)));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isControlledNumber) return;
+    const ext = value === null || value === undefined ? "" : String(value);
+    if (!focusedRef.current) {
+      setText(ext);
+      return;
+    }
+    const sameNumeric =
+      (text === "" && (value === 0 || value === "0" || value === "")) ||
+      (text !== "" && ext !== "" && Number(text) === Number(ext));
+    if (!sameNumeric) {
+      setText(ext);
+    }
+  }, [value, isControlledNumber]);
+
+  const inputClass = cn(
+    "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50",
+    className
+  );
+
+  if (!isControlledNumber) {
+    return (
+      <input
+        ref={ref}
+        type={type}
+        value={value}
+        onChange={onChange}
+        onFocus={(e) => {
+          if (isNumber) try { e.target.select(); } catch {}
+          onFocus?.(e);
+        }}
+        onBlur={onBlur}
+        className={inputClass}
+        {...props}
+      />
+    );
+  }
+
   return (
     <input
       ref={ref}
-      type={type}
-      // Select the number on focus so typing replaces a 0 instead of appending to it.
-      onFocus={(e) => { if (type === "number") e.target.select(); onFocus?.(e); }}
-      className={cn(
-        "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50",
-        className
-      )}
+      type="number"
+      value={text}
+      onChange={(e) => {
+        if (e.target.validity?.badInput) return;
+        setText(e.target.value);
+        onChange?.(e);
+      }}
+      onFocus={(e) => {
+        focusedRef.current = true;
+        try { e.target.select(); } catch {}
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        focusedRef.current = false;
+        setText(value === null || value === undefined ? "" : String(value));
+        onBlur?.(e);
+      }}
+      className={inputClass}
       {...props}
     />
   );

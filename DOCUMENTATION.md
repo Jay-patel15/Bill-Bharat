@@ -33,10 +33,10 @@ For the product overview and how to build the `.exe`, see [README.md](README.md)
 
 | Task | Where |
 |---|---|
-| Sales invoice, quotation, proforma, PO, delivery challan | Sales → New (`F8`). Pick the document type at the top. The number is filled in automatically from the company's *invoice number format* (default `INV/26-27/0042`: one series per Indian financial year, April to March, restarting at 0001 on 1 April); the top line shows the previous number issued for that type. The format and layout are changed only in Settings → Invoice template, not while billing. Item names wrap so long names stay fully visible. Typing an item name in the last row opens a blank row below it. Each row has ↑ and ↓ buttons that insert a row above or below it. Rows without an item name are not saved. The summary and the *Save* button are at the bottom, after the items (`Alt+A` also saves). |
+| Sales invoice, quotation, proforma, PO, delivery challan | Sales → New (`F8`). Pick the document type at the top. The number is filled in automatically from the company's *invoice number format* (default `INV/26-27/0042`: one series per Indian financial year, April to March, restarting at 0001 on 1 April); the top line shows the previous number issued for that type. The format and layout are changed only in Settings → Invoice template, not while billing. Item names wrap so long names stay fully visible, and an optional **Product description** under each item auto-fills from Inventory (or can be typed manually, multi-line). Typing an item name in the last row opens a blank row below it. Each row has ↑ and ↓ buttons that insert a row above or below it. Rows without an item name are not saved. The summary and the *Save* button are at the bottom, after the items (`Alt+A` also saves). Only Tax Invoices count in sales totals, reports and exports. |
 | Money received against an invoice | Open the invoice → *Record payment*. If the amount is more than what is pending, a warning appears: *Re-edit amount* or *Ignore and record anyway*. The *Payment History* under the box has **Edit** and **Delete** on each payment (see *Changing a payment*). |
 | Print an invoice | Open the invoice → **Print**, or press `Ctrl+P` on the invoice page. The invoice goes straight to the printer; there is no separate PDF step. |
-| Purchase bill | Purchases → New (`F9`), or *AI Purchase Reader* to fill it from a PDF/photo. Stock goes up. |
+| Suppliers (standalone) & purchase bills | Purchases → **+ New supplier** adds or edits a supplier (name, phone, email, GSTIN, state, address) without recording a bill first; `Alt+C` also has a *Supplier* tab. Purchases → New (`F9`), or *AI Purchase Reader* to fill a bill from a PDF/photo (stock goes up, and new suppliers are added to the directory automatically). |
 | Paying a supplier | Purchases → the supplier → the bill → *Record payment*. The bill's *Payment History* has **Edit** and **Delete** on each payment. Each row of the supplier's *Supplier Bills* list has *Pay Bill* for that bill. |
 | Supplier summary for one bill | Purchases → the supplier → **Show** (dropdown above the figures). *All bills combined* shows the totals of every bill. Choose a bill to show only its *Total Billed*, *Amount Paid* and *Pending Balance*. |
 | Payments from a customer | Customers → the customer → *Payments received*. **Edit** opens that invoice with the payment loaded into its *Record payment* box; **Delete** removes it. |
@@ -113,7 +113,7 @@ Use this when one amount settles several bills of the same customer or supplier.
 ### Back button and number fields
 
 - **Back** (top bar) returns to the page you opened from. The app remembers the pages you visit in this session. A page you replaced after saving (for example the invoice form after *Save*) is not kept, so Back does not return to it. On a supplier's bills, Back first closes the bills and returns to the supplier list. With nothing to go back to it opens the dashboard. `Esc` does the same when no dialog is open.
-- Click into a number field and the number is selected, so typing replaces it (a `0` no longer stays in front).
+- Click into a number field and the number is selected; you can erase `0` completely and type or edit any number or decimal freely.
 
 ### Electrical Works and consumables
 
@@ -147,25 +147,25 @@ On the invoice page:
 - **Email in the desktop app** still saves the PDF to **Downloads** and opens a mail draft; attach the saved PDF to it.
 - A 10-digit Indian mobile number gets `91` added for WhatsApp.
 
-### Quotations
+### Quotations & Purchase Orders
 
-A quotation (QT prefix) is a price offer. It changes no stock, no ledger, no customer balance, and no GST or sales total, and it takes no payment.
-
-- **Create:** pick *Quotation* in the pill bar on the invoice form. Its *Valid till* date appears in the Dates card; it prints as the note *This quotation is valid till DD/MM/YYYY.*
-- **Status:** *Draft*, *Sent* or *Accepted*, set from the dropdown on the quotation page. Those three are the only ones you choose. *Converted* is set when the quotation becomes an invoice.
-- **Edit:** change the items, rates or dates any time until it is converted; the number stays.
-- **Convert to invoice:** opens a new Tax Invoice filled from the quotation, with a new INV number and today's date. Saving it marks the quotation *Converted* and links the two (*Open invoice* on the quotation). A converted quotation cannot be edited; edit the invoice instead. Deleting that invoice reopens the quotation as *Accepted*.
-- **Preview and print:** *Print / Save PDF* on the quotation page, or *Preview quotation* on the form before saving. The preview saves nothing.
-- **Style:** Settings → Invoice templates → *Quotation template* has its own layout and the *Quotation note* (default: *Prices are subject to change with market prices.*), printed on every quotation.
-- **Sending:** WhatsApp and email say *quotation* and *Quotation No*.
+- **Quotations** (`QT` prefix) are price offers. They change no stock, no ledger, no party balance, and no GST or sales total, and take no payment.
+  - **Party:** choose from either **Suppliers** or **Customers** (or add one on the fly).
+  - **Create:** pick *Quotation* in the pill bar on the invoice form. Its *Valid till* date appears in the Dates card; it prints as *This quotation is valid till DD/MM/YYYY.*
+  - **Status:** *Draft*, *Sent* or *Accepted* from the dropdown on the quotation page. *Converted* is set automatically when converted.
+  - **Edit & Convert:** revise items, rates or dates until converted. A customer quotation converts to a **Tax Invoice**; a supplier quotation has **Create Purchase Order**. Deleting the resulting invoice reopens the quotation as *Accepted*.
+  - **Preview, print & style:** *Print / Save PDF* or *Preview quotation*; *Settings → Invoice templates → Quotation template* controls its layout and market-price note. WhatsApp and email say *quotation* and *Quotation No*.
+- **Purchase Orders** (`PO` prefix) are orders sent to a **Supplier**. They carry **no rates, taxes, discounts, amounts, or `Paid`/`Unpaid` payment status**, and never affect stock, ledger, or sales totals.
+  - **Receiver & Ship To:** pick the **Supplier (Receiver)** from the suppliers list and enter **Ship To (Project Address)** (with a one-click *Fill Ship To from company address* button).
+  - **Items & PDF:** items take Name, optional Product description, HSN, Qty and Unit (no Rate, GST% or Amount). The A4 PDF keeps the same layout, printing `P.O. No.` / `P.O. Dt.`, `Name Of Receiver (Supplier)` on the left, `Ship To (Project Address)` on the right, item quantities with `Total Quantity`, terms, `Supplier's Sign.`, and `Auth.Sign.`.
 
 ### Deleting a document
 
-On an invoice, quotation or delivery challan page, **Delete** removes it. The confirm box says how many payments on it will be removed too (their total shown). Stock is put back, the ledger lines for it are removed, and a quotation that became this invoice reopens as *Accepted*. This cannot be undone; take a backup first if in doubt.
+On an invoice, quotation, purchase order or delivery challan page, **Delete** removes it. The confirm box says how many payments on it will be removed too (their total shown). Stock is put back, the ledger lines for it are removed, and a quotation that became this invoice reopens as *Accepted*. This cannot be undone; take a backup first if in doubt.
 
 ### Importing from CSV
 
-- **Products:** *Inventory → Import CSV*. Columns: `name` (required), `sku`, `barcode`, `category`, `hsnCode`, `unit`, `purchasePrice`, `sellingPrice`, `gstRate`, `quantity`, `lowStockThreshold`. Column names are not case-sensitive and spaces are ignored (`HSN Code` works). Items with a name or SKU already in the books, repeated lines, or bad numbers are skipped and listed with their line numbers. Up to 5,000 rows.
+- **Products:** *Inventory → Import CSV*. Columns: `name` (required), `description`, `sku`, `barcode`, `category`, `hsnCode`, `unit`, `purchasePrice`, `sellingPrice`, `gstRate`, `quantity`, `lowStockThreshold`. Column names are not case-sensitive and spaces are ignored (`HSN Code` works). Items with a name or SKU already in the books, repeated lines, or bad numbers are skipped and listed with their line numbers. Up to 5,000 rows.
 - **Names only:** Settings → *Product master names* → *Import names from CSV*. The column headed `name`, `product` or `item`, otherwise the first column.
 - Excel-saved CSV files work, including leading zeros in codes (`0123`).
 
@@ -177,7 +177,7 @@ The standard industrial GST tax invoice (A4, bordered):
 - **ID strip:** GSTIN / PAN / STATE · TAX INVOICE with the Rule 46 notice and Tax Reverse (N/Y) · Original / Duplicate / Triplicate.
 - **Dispatch:** Invoice, Challan and Order numbers and dates (left); LR, Transporter, E-way, Payment and Due on (right). Filled from *Transport & Consignee Details → Add dispatch / consignee details* on the invoice form.
 - **Parties:** Receiver/Buyer and Consignee/Ship To with place of supply and GSTIN.
-- **Items:** Sr, description, HSN, quantity, rate, unit, disc%, amount, with ruled columns down the page. Total quantity, sub total, discount, CGST/SGST/IGST by rate and round off sit inside the grid.
+- **Items:** Sr, item name (with optional multi-line italic description indented below it), HSN, quantity, rate, unit, disc%, amount, with ruled columns down the page. Total quantity, sub total, discount, CGST/SGST/IGST by rate and round off sit inside the grid. (Purchase Orders print Sr, description, HSN, quantity, unit and Total Quantity only, with no rates or amounts.)
 - **Notes:** the Notes from the form print above the amount in words. On a quotation the valid-till sentence and the quotation note print first.
 - **Footer:** amount in words + grand total; bank details + declaration; *TERMS AND CONDITIONS* as bullets, Receiver's Sign., For company / Auth.Sign.
 
@@ -462,11 +462,29 @@ Building the `.exe` is described in [README.md](README.md#build-the-windows-exe)
 
 ## 9. Not built yet
 
-The Daily Book (cash book), the expense manager, the manual cash vouchers and the repair for missing entries were removed; there is no screen for them in this version. Importing data from Excel or other billing software is not built. Encryption of the books file (needs a native SQLCipher driver), FIFO / weighted-average stock valuation, B2CL / credit notes in GSTR-1, per-invoice reverse charge (one Yes/No in the template), a second description line under item names. Projects (BOQ) and manual journals were removed; the database keeps their old tables and any old journal lines in the ledger so older books still open, and invoices that were billed to a site still print "Site: …".
+The Daily Book (cash book), the expense manager, the manual cash vouchers and the repair for missing entries were removed; there is no screen for them in this version. Importing data from Excel or other billing software is not built. Encryption of the books file (needs a native SQLCipher driver), FIFO / weighted-average stock valuation, B2CL / credit notes in GSTR-1, per-invoice reverse charge (one Yes/No in the template). Projects (BOQ) and manual journals were removed; the database keeps their old tables and any old journal lines in the ledger so older books still open, and invoices that were billed to a site still print "Site: …".
 
 ---
 
 ## 10. Changes
+
+### Version 1.0.8
+
+**Added**
+
+- **Suppliers directory (`suppliers` table, Migration 6):** add, edit, and delete standalone suppliers directly from *Purchases → + New supplier* or `Alt+C` (*Supplier* tab) without needing a purchase bill first. Existing suppliers from purchase bills are backfilled automatically, and new purchase bills / AI uploads sync into the directory. `PurchaseForm` adds a *Saved Supplier* selector. Routes: `GET/POST /api/suppliers`, `GET/PUT/DELETE /api/suppliers/[id]`.
+- **Suppliers on Quotations & Purchase Orders:** *Quotations* list both **Suppliers** and **Customers** (with a *Create Purchase Order* shortcut on supplier quotations). *Purchase Orders* (`sales.supplierId`, Migration 6) select a **Supplier (Receiver)** and provide a dedicated **Ship To (Project Address)** section (with *Fill Ship To from company address*).
+- **Product descriptions (`inventory.description`, Migration 8):** optional multi-line product description in Inventory, Quick Create (`Alt+C`), and CSV import (`description` column). Auto-fills when picking an inventory item on Invoices, Quotations, Proformas, POs, and Delivery Challans, can be written or edited manually per line, and prints bold item name + indented italic multi-line description on PDFs (`lib/pdf.js`).
+
+**Changed**
+
+- **Purchase Order format & totals:** Purchase Orders carry **no rates, taxes, discounts, amounts, or `Paid`/`Unpaid` payment status** (`hasRates: false`, Migration 7 clears old PO amounts/statuses). On-screen forms, detail views, `/sales` rows, WhatsApp/Email messages, and PO PDFs omit rates, totals, and payment status; the PO PDF prints `P.O. No.`, `P.O. Dt.`, `Name Of Receiver (Supplier)`, `Ship To (Project Address)`, `Total Quantity`, terms, and `Supplier's Sign.` / `Auth.Sign.`.
+- **Only Tax Invoices count in sales amounts:** Customers dashboard (`app/(app)/customers/page.jsx`), Sales report (`app/(app)/reports/sales/page.jsx`), and Sales Excel export (`app/api/reports/export/route.js`) now calculate amounts from **Tax Invoices** only (excluding Quotations, Proformas, POs, and Delivery Challans).
+
+**Fixed**
+
+- **Number inputs (`components/ui/input.jsx`):** controlled `type="number"` inputs now preserve in-progress user text while focused so `0` can be erased completely and decimal/numeric values edited freely without snapping back to `0`.
+- **PO payments guard:** `POST /api/sales/[id]/payments` rejects payments on Purchase Orders as well as Quotations.
 
 ### Version 1.0.7
 

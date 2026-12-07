@@ -8,7 +8,7 @@ import { computeInvoice, gstStateFromGstin, GST_SLABS, GST_UNITS, isGstCompany }
 import { formatINR, localDate } from "@/lib/utils";
 import { useCompany, api } from "./company-context";
 import { ItemSearch } from "./item-search";
-import { MASTER_CREATED } from "./quick-create";
+import { MASTER_CREATED, OPEN_QUICK_CREATE } from "./quick-create";
 
 const blankItem = () => ({
   name: "", sku: "", hsnCode: "", quantity: 1, unit: "PCS",
@@ -32,18 +32,30 @@ export function PurchaseForm({ initial = {}, onSubmit, submitLabel = "Save purch
   const [saving, setSaving] = useState(false);
 
   const [customers, setCustomers] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [inventory, setInventory] = useState([]);
   const [customerId, setCustomerId] = useState(initial.customerId || "");
+  const [selectedSupplierId, setSelectedSupplierId] = useState("");
 
   useEffect(() => {
     if (active?.id) {
       api("/api/customers").then(setCustomers).catch(() => setCustomers([]));
+      api("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
       api("/api/inventory").then(setInventory).catch(() => setInventory([]));
     }
   }, [active?.id]);
 
   useEffect(() => {
-    const added = (e) => { if (e.detail.kind === "item") setInventory((l) => [...l, e.detail.record]); };
+    const added = (e) => {
+      if (e.detail.kind === "item") setInventory((l) => [...l, e.detail.record]);
+      if (e.detail.kind === "supplier") {
+        const s = e.detail.record;
+        setSuppliers((l) => [...l, s]);
+        setSelectedSupplierId(s.id);
+        setSupplierName(s.name || "");
+        setSupplierGst(s.gstNumber || "");
+      }
+    };
     window.addEventListener(MASTER_CREATED, added);
     return () => window.removeEventListener(MASTER_CREATED, added);
   }, []);
@@ -89,8 +101,31 @@ export function PurchaseForm({ initial = {}, onSubmit, submitLabel = "Save purch
               ))}
             </Select>
           </Field>
-          <div className="md:col-span-1 hidden" /> {/* spacer for layout */}
-          <Field label="Supplier name *"><Input required value={supplierName} onChange={(e) => setSupplierName(e.target.value)} /></Field>
+          <Field label="Saved Supplier (optional)">
+            <Select
+              value={selectedSupplierId}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "__new_supplier__") {
+                  window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "supplier" } }));
+                  return;
+                }
+                setSelectedSupplierId(v);
+                const s = suppliers.find((x) => x.id === v);
+                if (s) {
+                  setSupplierName(s.name || "");
+                  setSupplierGst(s.gstNumber || "");
+                }
+              }}
+            >
+              <option value="">Select saved supplier or type below…</option>
+              <option value="__new_supplier__">+ Add new supplier…</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}{s.gstNumber ? ` · ${s.gstNumber}` : ""}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Supplier name *"><Input required value={supplierName} onChange={(e) => { setSupplierName(e.target.value); setSelectedSupplierId(""); }} /></Field>
           <Field label="Supplier GSTIN"><Input value={supplierGst} onChange={(e) => setSupplierGst(e.target.value.toUpperCase())} /></Field>
           <Field label="Bill number"><Input value={billNumber} onChange={(e) => setBillNumber(e.target.value)} /></Field>
           <Field label="Bill date"><Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>

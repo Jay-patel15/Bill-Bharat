@@ -12,16 +12,16 @@ Full guide (using the app, settings, data, how it works, troubleshooting): **[DO
 
 | | |
 |---|---|
-| **GST invoices** | Tax Invoice, Proforma, Quotation, Purchase Order, Delivery Challan. CGST+SGST or IGST chosen by state, line and bill discounts, rounded total, amount in words. |
-| **Industrial invoice print** | The standard bordered A4 GST bill: logo, company name and tagline, GSTIN/PAN/state, Rule 46 notice, Original/Duplicate/Triplicate, challan/order/LR/transporter/e-way/payment details, buyer and consignee, ruled item grid with taxes, bank details, declaration, numbered terms, signatures. Long bills continue onto page 2 by themselves. |
+| **GST invoices** | Tax Invoice, Proforma, Quotation (for customers or suppliers), Purchase Order (to suppliers with project delivery address and no rates/amounts), Delivery Challan. CGST+SGST or IGST chosen by state, line and bill discounts, rounded total, amount in words. |
+| **Industrial invoice print** | The standard bordered A4 GST bill: logo, company name and tagline, GSTIN/PAN/state, Rule 46 notice, Original/Duplicate/Triplicate, challan/order/LR/transporter/e-way/payment details, buyer and consignee, ruled item grid with bold item names and indented italic product descriptions, taxes, bank details, declaration, numbered terms, signatures. Long bills continue onto page 2 by themselves. |
 | **Invoice template editor** | Turn any part of the invoice on or off and rename it, with a live A4 preview. Set your own invoice number format (e.g. `INV/{FY}/{###}`). |
 | **Company settings** | Edit company name, GSTIN, PAN, address, contacts, logo, bank details and terms & conditions from Settings. |
-| **Inventory** | Items with SKU, barcode, HSN, GST rate, unit and stock; sales take stock out, purchases put it in. Negative stock is shown in red. A per-item low-stock threshold shows a warning on the dashboard when stock falls to or below it (0 = off). |
+| **Inventory** | Items with optional multi-line product description (auto-filled on invoices and quotations), SKU, barcode, HSN, GST rate, unit and stock; sales take stock out, purchases put it in. Negative stock is shown in red. A per-item low-stock threshold shows a warning on the dashboard when stock falls to or below it (0 = off). |
 | **Lump-sum payments** | One amount settles a customer's or a supplier's oldest bills first. The split is shown before you save; each bill keeps its own payment record. |
 | **Print preview** | Check an invoice or a statement before printing, and save the PDF wherever you choose. |
 | **Electrical Works** | Bill a lump sum for electrical work while the cable, pipe and breakers used come out of stock (not printed on the invoice). |
 | **Edit and send invoices** | Edit unpaid invoices (stock and ledger follow automatically). Send the PDF by WhatsApp or email with a ready message. Payments above the amount pending need a choice: re-edit or ignore. |
-| **Purchases** | Supplier bills typed in, or read from a PDF/photo by AI (optional). |
+| **Suppliers & Purchases** | Manage standalone suppliers (`+ New supplier`), record supplier bills by hand, or read from a PDF/photo by AI (optional). |
 | **Payments** | Full or part payments on invoices and bills; status follows automatically. Each payment can be edited (amount, method, note) or deleted from its payment history. |
 | **Party ledger & outstanding** | For every customer and supplier: a detailed running ledger of bills and payments, for all invoices or the ones you tick. Printable PDFs. |
 | **Reports** | Sales, GST summary, GSTR-1 JSON, finance overview, audit log, Excel export. |

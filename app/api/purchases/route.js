@@ -49,6 +49,26 @@ export async function POST(req) {
       const isDraft = data.status === "Draft";
 
       const saved = await transaction(async () => {
+        const cleanSupplierName = (data.supplierName || "").trim();
+        const cleanSupplierGst = (data.supplierGst || "").trim();
+        if (cleanSupplierName) {
+          const existingSupplier = (await findWhere("suppliers", { companyId }))
+            .find((s) => String(s.name || "").trim().toLowerCase() === cleanSupplierName.toLowerCase());
+          if (!existingSupplier) {
+            await insert("suppliers", {
+              companyId,
+              name: cleanSupplierName,
+              gstNumber: cleanSupplierGst || null,
+              stateCode: gstStateFromGstin(cleanSupplierGst) || null
+            });
+          } else if (cleanSupplierGst && !existingSupplier.gstNumber) {
+            await update("suppliers", existingSupplier.id, {
+              gstNumber: cleanSupplierGst,
+              stateCode: existingSupplier.stateCode || gstStateFromGstin(cleanSupplierGst) || null
+            }, user.id);
+          }
+        }
+
         const created = await insert("purchases", {
           companyId,
           supplierName: data.supplierName || "",

@@ -220,6 +220,7 @@ export default function CustomerDetailPage({ params }) {
               </TR></THead>
               <TBody>
                 {filtered.map((s) => {
+                  const isPO = s.documentType === "Purchase Order";
                   return (
                     <TR 
                       key={s.id} 
@@ -228,16 +229,16 @@ export default function CustomerDetailPage({ params }) {
                       <TD className="font-medium" onClick={() => router.push(`/sales/${s.id}`)}>{s.invoiceNumber}</TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}><Badge variant="outline">{s.documentType || "Tax Invoice"}</Badge></TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}>{formatDate(s.invoiceDate)}</TD>
-                      <TD className="text-right font-semibold" onClick={() => router.push(`/sales/${s.id}`)}>{formatINR(s.total)}</TD>
-                      <TD className="text-right" onClick={() => router.push(`/sales/${s.id}`)}>{formatINR(s.amountPaid)}</TD>
+                      <TD className="text-right font-semibold" onClick={() => router.push(`/sales/${s.id}`)}>{isPO ? "—" : formatINR(s.total)}</TD>
+                      <TD className="text-right" onClick={() => router.push(`/sales/${s.id}`)}>{isPO ? "—" : formatINR(s.amountPaid)}</TD>
                       <TD className="text-center text-xs font-mono" onClick={() => router.push(`/sales/${s.id}`)}>
-                        {(() => {
+                        {isPO ? "—" : (() => {
                           const days = s.status === "Paid" ? diffDays(s.invoiceDate, s.updatedAt) : diffDays(s.invoiceDate);
                           const color = s.status === "Paid" ? "text-muted-foreground" : days > 30 ? "text-destructive font-bold" : days > 15 ? "text-amber-600 font-semibold" : "text-muted-foreground";
                           return <span className={color}>{days} d</span>;
                         })()}
                       </TD>
-                      <TD onClick={() => router.push(`/sales/${s.id}`)}><StatusBadge status={s.status} /></TD>
+                      <TD onClick={() => router.push(`/sales/${s.id}`)}>{isPO ? <span className="text-muted-foreground">—</span> : <StatusBadge status={s.status} />}</TD>
                       <TD className="text-right">
                         <Button size="sm" variant="outline" className="gap-1.5 px-4" title="Print preview; save the PDF where you choose"
                           onClick={(e) => { e.stopPropagation(); setPreview({ src: `/api/sales/${s.id}/pdf`, name: `${s.invoiceNumber || "invoice"}.pdf` }); }}>

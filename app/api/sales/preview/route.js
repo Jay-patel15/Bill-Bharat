@@ -1,7 +1,7 @@
 import { fail, readBody, withUser } from "@/lib/api";
 import { assertCompanyAccess, findById, getCompanyIdFromRequest, getSetting } from "@/lib/db";
 import { generateInvoicePdf } from "@/lib/pdf";
-import { priceSale } from "@/lib/sales";
+import { priceSale, resolveSaleParty } from "@/lib/sales";
 import { loadLogo } from "@/lib/company-logo";
 import { templateKeyFor } from "@/lib/invoice-template";
 import { getDocumentType, localDate, parseInvoiceNotes } from "@/lib/utils";
@@ -20,18 +20,21 @@ export async function POST(req) {
       const parse = saleSchema.safeParse(body);
       if (!parse.success) return fail(parse.error.errors[0]?.message || "Invalid payload", 400);
       const data = parse.data;
-      const customer = await findById("customers", data.customerId);
-      if (!customer || customer.companyId !== companyId) return fail("Invalid customer", 400);
+      const { kind, party } = await resolveSaleParty(companyId, {
+        customerId: data.customerId,
+        supplierId: data.supplierId
+      });
 
       const docType = getDocumentType(data.documentType || "Tax Invoice");
-      const computed = priceSale({ company, customer, docType, items: data.items, discount: data.discount || 0 });
+      const computed = priceSale({ company, party, docType, items: data.items, discount: data.discount || 0 });
       const { notes: plain, metadata } = parseInvoiceNotes(data.notes || "");
       let template = null;
       try { template = JSON.parse((await getSetting(templateKeyFor(docType.value, companyId))) || "null"); } catch { /* corrupt: defaults */ }
 
       const pdf = generateInvoicePdf({
         company,
-        customer,
+        customer: party,
+        partyKind: kind,
         title: docType.pdfTitle,
         template,
         logo: loadLogo(company.logoUrl),

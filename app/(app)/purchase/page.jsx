@@ -2,26 +2,31 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { setInnerBack } from "@/components/back-handler";
-import { Plus, Sparkles, CreditCard, FileText, Trash2, Building2, FileClock, CheckCheck, Banknote } from "lucide-react";
+import { Plus, Sparkles, CreditCard, FileText, Trash2, Building2, FileClock, CheckCheck, Banknote, Pencil } from "lucide-react";
 import { PaymentSection } from "@/components/payment-section";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { StatusBadge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { api, useCompany } from "@/components/company-context";
-import { formatDate, formatINR } from "@/lib/utils";
-import { isGstCompany } from "@/lib/gst";
+import { formatDate, formatINR, STATES } from "@/lib/utils";
+import { isGstCompany, gstStateFromGstin } from "@/lib/gst";
 import { NoCompanySelected } from "@/components/empty-state";
 import { LumpSumDialog } from "@/components/lump-sum-dialog";
 import { oldestFirst, supplierKey } from "@/lib/payments";
 import { useToast } from "@/components/ui/toast";
 
+const emptySupplier = {
+  name: "", phone: "", email: "", address: "", state: "", stateCode: "", gstNumber: ""
+};
+
 export default function PurchasesPage() {
   const toast = useToast();
   const { active } = useCompany();
   const [list, setList] = useState([]);
+  const [savedSuppliers, setSavedSuppliers] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("suppliers");
@@ -37,12 +42,24 @@ export default function PurchasesPage() {
   const [lumpOpen, setLumpOpen] = useState(false);
   // Party ledger lines (every bill and payment) of the supplier on screen, for the passbook.
   const [passbookLines, setPassbookLines] = useState([]);
+  const [supplierDialogOpen, setSupplierDialogOpen] = useState(false);
+  const [supplierForm, setSupplierForm] = useState(emptySupplier);
+  const [savingSupplier, setSavingSupplier] = useState(false);
+
+  async function loadAll() {
+    if (!active?.id) return;
+    const [purchasesData, customersData, suppliersData] = await Promise.all([
+      api("/api/purchases").catch(() => []),
+      api("/api/customers").catch(() => []),
+      api("/api/suppliers").catch(() => [])
+    ]);
+    setList(purchasesData || []);
+    setCustomers(customersData || []);
+    setSavedSuppliers(suppliersData || []);
+  }
 
   useEffect(() => {
-    if (active?.id) {
-      api("/api/purchases").then(setList).catch(() => setList([]));
-      api("/api/customers").then(setCustomers).catch(() => setCustomers([]));
-    }
+    loadAll();
   }, [active?.id]);
 
   // The passbook reads the party ledger: one line per bill and per payment, with running balance.
@@ -58,18 +75,39 @@ export default function PurchasesPage() {
 
   if (!active) return <NoCompanySelected />;
 
-  // Group purchases by Supplier
+  // Merge saved suppliers with purchases grouped by Supplier
   const suppliersMap = new Map();
-  list.forEach(p => {
+  savedSuppliers.forEach((s) => {
+    const k = supplierKey(s.name);
+    suppliersMap.set(k, {
+      key: k,
+      id: s.id,
+      name: s.name,
+      gst: s.gstNumber || "",
+      phone: s.phone || "",
+      email: s.email || "",
+      address: s.address || "",
+      supplierRecord: s,
+      purchases: []
+    });
+  });
+  list.forEach((p) => {
     // Grouped the same way as the ledger and outstanding report: ignoring case and spaces.
     const k = supplierKey(p.supplierName);
     if (!suppliersMap.has(k)) {
       suppliersMap.set(k, {
         key: k,
+        id: null,
         name: (p.supplierName || "").trim() || "Unknown Supplier",
-        gst: p.supplierGst,
+        gst: p.supplierGst || "",
+        phone: "",
+        email: "",
+        address: "",
+        supplierRecord: null,
         purchases: []
       });
+    } else if (!suppliersMap.get(k).gst && p.supplierGst) {
+      suppliersMap.get(k).gst = p.supplierGst;
     }
     suppliersMap.get(k).purchases.push(p);
   });
@@ -79,12 +117,125 @@ export default function PurchasesPage() {
     const totalPaid = s.purchases.reduce((sum, p) => sum + Number(p.amountPaid || 0), 0);
     const totalPending = totalBilled - totalPaid;
     return { ...s, totalBilled, totalPaid, totalPending };
-  });
+  }).sort((a, b) => a.name.localeCompare(b.name));
 
   // Filter for grid
   const filteredSuppliers = suppliers.filter((s) =>
-    [s.name, s.gst].some((f) => (f || "").toLowerCase().includes(search.toLowerCase()))
+    [s.name, s.gst, s.phone].some((f) => (f || "").toLowerCase().includes(search.toLowerCase()))
   );
+
+  function openNewSupplier() {
+    setSupplierForm(emptySupplier);
+    setSupplierDialogOpen(true);
+  }
+
+  function openEditSupplier(s) {
+    setSupplierForm({
+      ...emptySupplier,
+      ...(s.supplierRecord || { name: s.name, gstNumber: s.gst, phone: s.phone, email: s.email, address: s.address })
+    });
+    setSupplierDialogOpen(true);
+  }
+
+  async function saveSupplier(e) {
+    e.preventDefault();
+    setSavingSupplier(true);
+    try {
+      const payload = {
+        ...supplierForm,
+        stateCode: supplierForm.stateCode || gstStateFromGstin(supplierForm.gstNumber || "") || ""
+      };
+      if (supplierForm.id) {
+        await api(`/api/suppliers/${supplierForm.id}`, { method: "PUT", body: JSON.stringify(payload) });
+        toast({ type: "success", title: "Supplier updated" });
+      } else {
+        await api("/api/suppliers", { method: "POST", body: JSON.stringify(payload) });
+        toast({ type: "success", title: "Supplier added" });
+      }
+      setSupplierDialogOpen(false);
+      setSupplierForm(emptySupplier);
+      await loadAll();
+    } catch (err) {
+      toast({ type: "error", title: "Save failed", message: err.message });
+    } finally {
+      setSavingSupplier(false);
+    }
+  }
+
+  async function deleteSupplier(s) {
+    if (!s.supplierRecord?.id) return;
+    if (!confirm(`Delete supplier "${s.name}"?${s.purchases.length ? "\n\nExisting purchase bills will be kept." : ""}`)) return;
+    try {
+      await api(`/api/suppliers/${s.supplierRecord.id}`, { method: "DELETE" });
+      toast({ type: "success", title: "Supplier removed" });
+      if (selectedSupplierName === s.key) setSelectedSupplierName(null);
+      await loadAll();
+    } catch (err) {
+      toast({ type: "error", title: "Delete failed", message: err.message });
+    }
+  }
+
+  function renderSupplierDialog() {
+    return (
+      <Dialog
+        open={supplierDialogOpen}
+        onClose={() => setSupplierDialogOpen(false)}
+        title={supplierForm.id ? "Edit supplier" : "Add supplier"}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setSupplierDialogOpen(false)}>Cancel</Button>
+            <Button form="supplier-form" type="submit" disabled={savingSupplier}>
+              {savingSupplier ? "Saving…" : "Save"}
+            </Button>
+          </>
+        }
+      >
+        <form id="supplier-form" onSubmit={saveSupplier} className="grid gap-4 md:grid-cols-2">
+          <Field label="Name *">
+            <Input required value={supplierForm.name} onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })} />
+          </Field>
+          <Field label="Phone">
+            <Input value={supplierForm.phone} onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })} />
+          </Field>
+          <Field label="Email">
+            <Input type="email" value={supplierForm.email} onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })} />
+          </Field>
+          <Field label="GSTIN">
+            <Input
+              value={supplierForm.gstNumber}
+              onChange={(e) => {
+                const v = e.target.value.toUpperCase();
+                setSupplierForm({
+                  ...supplierForm,
+                  gstNumber: v,
+                  stateCode: v.length >= 2 ? v.substring(0, 2) : supplierForm.stateCode
+                });
+              }}
+            />
+          </Field>
+          <Field label="State">
+            <Select
+              value={supplierForm.stateCode}
+              onChange={(e) => {
+                const code = e.target.value;
+                const st = STATES.find(([c]) => c === code);
+                setSupplierForm({ ...supplierForm, stateCode: code, state: st ? st[1] : "" });
+              }}
+            >
+              <option value="">—</option>
+              {STATES.map(([code, name]) => <option key={code} value={code}>{code} — {name}</option>)}
+            </Select>
+          </Field>
+          <div className="md:col-span-2">
+            <Field label="Address">
+              <Textarea rows={2} value={supplierForm.address} onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })} />
+            </Field>
+          </div>
+        </form>
+      </Dialog>
+    );
+  }
 
   // Global Summary stats
   const totalGlobalPayable = list.reduce((s, p) => s + Number(p.total || 0), 0);
@@ -263,22 +414,37 @@ export default function PurchasesPage() {
           <div className="flex items-center gap-3">
             <div>
               <h1 className="text-2xl font-semibold">{supplierData.name}</h1>
-              <p className="text-sm text-muted-foreground">{supplierData.gst ? `GSTIN: ${supplierData.gst}` : "No GSTIN provided"}</p>
+              <p className="text-sm text-muted-foreground">
+                {supplierData.gst ? `GSTIN: ${supplierData.gst}` : "No GSTIN provided"}
+                {supplierData.phone ? ` · Ph: ${supplierData.phone}` : ""}
+                {supplierData.email ? ` · ${supplierData.email}` : ""}
+              </p>
+              {supplierData.address && <p className="text-xs text-muted-foreground mt-0.5">{supplierData.address}</p>}
             </div>
           </div>
-          {supplierPurchases.length > 0 && (
-            <label className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Show</span>
-              <Select className="min-w-[280px]" value={filterBill ? filterBill.id : "all"} onChange={(e) => setBillFilter(e.target.value)}>
-                <option value="all">All bills combined ({supplierPurchases.length})</option>
-                {supplierPurchases.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.billNumber || "No number"} · {formatDate(p.billDate)} · {formatINR(p.total)}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => openEditSupplier(supplierData)}>
+              <Pencil className="h-3.5 w-3.5 mr-1" /> Edit supplier
+            </Button>
+            {supplierData.id && (
+              <Link href={`/sales/create-invoice?type=${encodeURIComponent("Purchase Order")}&supplier=${supplierData.id}`}>
+                <Button size="sm" variant="outline">Create PO</Button>
+              </Link>
+            )}
+            {supplierPurchases.length > 0 && (
+              <label className="flex items-center gap-2 text-sm">
+                <span className="text-muted-foreground">Show</span>
+                <Select className="min-w-[280px]" value={filterBill ? filterBill.id : "all"} onChange={(e) => setBillFilter(e.target.value)}>
+                  <option value="all">All bills combined ({supplierPurchases.length})</option>
+                  {supplierPurchases.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.billNumber || "No number"} · {formatDate(p.billDate)} · {formatINR(p.total)}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+          </div>
         </div>
 
         {/* Supplier Specific Summary */}
@@ -449,6 +615,7 @@ export default function PurchasesPage() {
 
         {/* We reuse the exact same Payment Modal here */}
         {renderPaymentModal()}
+        {renderSupplierDialog()}
       </div>
     );
   }
@@ -463,6 +630,9 @@ export default function PurchasesPage() {
           <p className="text-sm text-muted-foreground">Manage your vendors, supplier bills, and payables.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={openNewSupplier}>
+            <Plus className="h-4 w-4 mr-1" />New supplier
+          </Button>
           <Link href="/purchase/ai-upload">
             <Button variant="outline"><Sparkles className="h-4 w-4 mr-1" />AI upload</Button>
           </Link>
@@ -565,11 +735,26 @@ export default function PurchasesPage() {
                   onClick={() => setSelectedSupplierName(s.key)}
                 >
                   <CardHeader className="p-4 pb-3 border-b bg-muted/10">
-                    <div className="flex items-start gap-3">
-                      <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors"><Building2 className="h-4 w-4 text-primary" /></div>
-                      <div className="min-w-0">
-                        <h3 className="font-semibold text-base truncate group-hover:text-primary transition-colors" title={s.name}>{s.name}</h3>
-                        <div className="text-[11px] text-muted-foreground mt-0.5">{s.gst ? <div className="truncate">📝 GST: {s.gst}</div> : <div className="italic">No GSTIN</div>}</div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors"><Building2 className="h-4 w-4 text-primary" /></div>
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-base truncate group-hover:text-primary transition-colors" title={s.name}>{s.name}</h3>
+                          <div className="text-[11px] text-muted-foreground mt-0.5 space-y-0.5">
+                            {s.gst ? <div className="truncate">📝 GST: {s.gst}</div> : <div className="italic">No GSTIN</div>}
+                            {s.phone && <div className="truncate">📞 {s.phone}</div>}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex gap-1 shrink-0">
+                        <Button size="icon" variant="ghost" className="h-7 w-7" title="Edit supplier" onClick={(e) => { e.stopPropagation(); openEditSupplier(s); }}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        {s.supplierRecord && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50" title="Delete supplier" onClick={(e) => { e.stopPropagation(); deleteSupplier(s); }}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </CardHeader>
@@ -590,6 +775,7 @@ export default function PurchasesPage() {
         </>
       )}
       {renderPaymentModal()}
+      {renderSupplierDialog()}
     </div>
   );
 }

@@ -21,7 +21,7 @@ export default function SalesReportPage() {
   }, [active?.id]);
 
   const filtered = useMemo(() => list.filter((s) => {
-    if (s.documentType === "Quotation") return false; // quotations are not sales
+    if ((s.documentType || "Tax Invoice") !== "Tax Invoice") return false; // only Tax Invoices count as sales
     if (from && s.invoiceDate < from) return false;
     if (to && s.invoiceDate > to) return false;
     return true;

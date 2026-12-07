@@ -21,8 +21,8 @@ export async function GET(req) {
       await assertCompanyAccess(user, companyId);
       let rows = await findWhere(cfg.table, { companyId });
       if (type === "customers") rows = await withDues(companyId, rows);
-      // Quotations carry no money owed or earned: keep their amounts out of the sales export.
-      if (type === "sales") rows = rows.filter((r) => r.documentType !== "Quotation");
+      // Only Tax Invoices carry money owed or earned: keep quotations, proformas, POs and challans out of the sales export.
+      if (type === "sales") rows = rows.filter((r) => (r.documentType || "Tax Invoice") === "Tax Invoice");
 
       const flatRows = rows.map((r) => {
         const o = { ...r };

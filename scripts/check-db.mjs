@@ -460,6 +460,31 @@ await check("GSTR-1 puts registered buyers in B2B and others in B2CS", () => {
 });
 
 
+await check("suppliers table and sales.supplierId foreign key work", async () => {
+  const sup = await insert("suppliers", {
+    companyId: company.id, name: "Polycab India", gstNumber: "24AABCP1234A1Z5", stateCode: "24", address: "Halol"
+  });
+  const po = await insert("sales", {
+    companyId: company.id, supplierId: sup.id, documentType: "Purchase Order",
+    invoiceNumber: "PO/26-27/0001", invoiceDate: "2026-09-10",
+    items: [{ name: "PVC Conduit", quantity: 10, sellingPrice: 0, gstRate: 0 }],
+    subtotal: 0, cgst: 0, sgst: 0, total: 0, status: ""
+  });
+  assert.equal(po.supplierId, sup.id);
+  assert.equal(po.customerId ?? null, null);
+  await remove("sales", po.id, user.id);
+  await remove("suppliers", sup.id, user.id);
+});
+
+await check("inventory product description stores and reads cleanly", async () => {
+  const item = await insert("inventory", {
+    companyId: company.id, name: "CCTV-DVR", description: "Cp-Plus 16ch Nvr\n4K Support", sellingPrice: 7800, gstRate: 18
+  });
+  const loaded = await findById("inventory", item.id);
+  assert.equal(loaded.description, "Cp-Plus 16ch Nvr\n4K Support");
+  await remove("inventory", item.id, user.id);
+});
+
 await check("data persists across a close and reopen", async () => {
   closeDb();
   const row = await findById("sales", sale.id);
@@ -484,7 +509,7 @@ await check("erase all books removes every company's data and files but keeps th
   fs.writeFileSync(path.join(filesDir(), "x.png"), "x");
   const usersBefore = (await query("SELECT COUNT(*) AS n FROM users"))[0].n;
   await eraseAllBooks();
-  for (const t of ["companies", "customers", "inventory", "sales", "purchases", "payments", "ledger_entries", "audit_logs"]) {
+  for (const t of ["companies", "customers", "suppliers", "inventory", "sales", "purchases", "payments", "ledger_entries", "audit_logs"]) {
     assert.equal((await query(`SELECT COUNT(*) AS n FROM "${t}"`))[0].n, 0, `${t} emptied`);
   }
   assert.equal((await query("SELECT COUNT(*) AS n FROM users"))[0].n, usersBefore);

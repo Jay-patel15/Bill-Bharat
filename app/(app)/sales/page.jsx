@@ -59,7 +59,7 @@ export default function SalesPage() {
                   onClick={() => setShowCreate(false)}
                 >
                   <div className="font-medium">{t.value}</div>
-                  <div className="text-xs text-muted-foreground">{t.prefix}-… · {t.taxable ? "with GST" : "non-taxable"}</div>
+                  <div className="text-xs text-muted-foreground">{t.prefix}-… · {t.hasRates === false ? "no rates" : t.taxable ? "with GST" : "non-taxable"}</div>
                 </Link>
               ))}
             </div>
@@ -91,15 +91,16 @@ export default function SalesPage() {
               <VirtualTBody items={filtered} colSpan={8}>
                 {(s) => {
                   const tax = Number(s.cgst || 0) + Number(s.sgst || 0) + Number(s.igst || 0);
+                  const noRates = s.documentType === "Purchase Order";
                   return (
                     <TR key={s.id} className="cursor-pointer hover:bg-muted/50 transition-colors">
                       <TD className="font-medium" onClick={() => router.push(`/sales/${s.id}`)}>{s.invoiceNumber}</TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}><Badge variant="outline">{s.documentType || "Tax Invoice"}</Badge></TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}>{formatDate(s.invoiceDate)}</TD>
-                      <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{formatINR(s.subtotal)}</TD>
-                      <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{formatINR(tax)}</TD>
-                      <TD className="text-right font-semibold" onClick={() => router.push(`/sales/${s.id}`)}>{formatINR(s.total)}</TD>
-                      <TD onClick={() => router.push(`/sales/${s.id}`)}><StatusBadge status={s.status} /></TD>
+                      <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(s.subtotal)}</TD>
+                      <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(tax)}</TD>
+                      <TD className="text-right font-semibold" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(s.total)}</TD>
+                      <TD onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? <span className="text-muted-foreground">—</span> : <StatusBadge status={s.status} />}</TD>
                       <TD className="text-right">
                         <Button size="sm" variant="outline" className="gap-1.5 px-4" title="Print preview; save the PDF where you choose"
                           onClick={(e) => { e.stopPropagation(); setPreview({ src: `/api/sales/${s.id}/pdf`, name: `${s.invoiceNumber || "invoice"}.pdf` }); }}>

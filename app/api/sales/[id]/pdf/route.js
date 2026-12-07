@@ -13,8 +13,11 @@ export async function GET(req, { params }) {
       if (!sale) return fail("Not found", 404);
       await assertCompanyAccess(user, sale.companyId);
       const company = await findById("companies", sale.companyId);
-      const customer = await findById("customers", sale.customerId);
-      if (!customer) return fail("Customer missing", 400);
+      const customer = sale.customerId ? await findById("customers", sale.customerId) : null;
+      const supplier = !customer && sale.supplierId ? await findById("suppliers", sale.supplierId) : null;
+      const party = customer || supplier;
+      const partyKind = supplier ? "supplier" : "customer";
+      if (!party) return fail("Customer or supplier missing", 400);
 
       const items = sale.items || [];
       const docType = getDocumentType(sale.documentType || "Tax Invoice");
@@ -25,7 +28,8 @@ export async function GET(req, { params }) {
 
       const pdfBuffer = generateInvoicePdf({
         company,
-        customer,
+        customer: party,
+        partyKind,
         title: docType.pdfTitle,
         template,
         logo: loadLogo(company.logoUrl),

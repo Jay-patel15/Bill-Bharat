@@ -17,7 +17,7 @@ import { navReplace } from "@/components/back-handler";
 import { PdfPreview } from "@/components/pdf-preview";
 
 const blankItem = () => ({
-  inventoryId: "", name: "", hsnCode: "", quantity: 1,
+  inventoryId: "", name: "", description: "", hsnCode: "", quantity: 1,
   sellingPrice: 0, gstRate: 18, discount: 0, unit: "PCS"
 });
 
@@ -28,6 +28,7 @@ const blankTransport = {
 };
 
 const NEW_CUSTOMER = "__new_customer__"; // dropdown option that opens the customer form
+const NEW_SUPPLIER = "__new_supplier__"; // dropdown option that opens the supplier form
 
 export default function CreateInvoicePage() {
   const router = useRouter();
@@ -38,14 +39,18 @@ export default function CreateInvoicePage() {
   const [showCost, setShowCost] = useState(false); // on-screen only: purchase rate and margin, never printed
   // ?edit=<saleId> opens an existing document: same form, saved with PUT. Number and customer stay fixed.
   const editId = search.get("edit") || "";
-  // ?convertFrom=<quotationId> starts a Tax Invoice from that quotation; saving marks the quotation Converted.
+  // ?convertFrom=<quotationId> starts a Tax Invoice (or PO when ?type=Purchase Order) from that quotation.
   const convertFrom = search.get("convertFrom") || "";
 
   const [docType, setDocType] = useState(search.get("type") || "Tax Invoice");
+  const docTypeRef = useRef(docType);
+  docTypeRef.current = docType;
   const [customers, setCustomers] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [inventory, setInventory] = useState([]);
   const [allSales, setAllSales] = useState([]);
   const [customerId, setCustomerId] = useState(search.get("customer") || "");
+  const [supplierId, setSupplierId] = useState(search.get("supplier") || "");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [items, setItems] = useState([blankItem()]);
   const [invoiceDate, setInvoiceDate] = useState(localDate());
@@ -70,6 +75,7 @@ export default function CreateInvoicePage() {
   useEffect(() => {
     if (!active?.id) return;
     api("/api/customers").then(setCustomers).catch(() => setCustomers([]));
+    api("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
     api("/api/inventory").then(setInventory).catch(() => setInventory([]));
     api("/api/sales").then(setAllSales).catch(() => setAllSales([]));
     api("/api/settings/invoice-template").then((r) => setNumberFormat(r.template.text.numberFormat)).catch(() => {});
@@ -85,6 +91,7 @@ export default function CreateInvoicePage() {
       const { notes: plain, metadata } = parseInvoiceNotes(s.notes || "");
       setDocType(s.documentType || "Tax Invoice");
       setCustomerId(s.customerId || "");
+      setSupplierId(s.supplierId || "");
       setNumberDirty(true);
       setInvoiceNumber(s.invoiceNumber || "");
       setInvoiceDate(s.invoiceDate || localDate());
@@ -99,14 +106,21 @@ export default function CreateInvoicePage() {
     });
   }, [editId, active?.id]);
 
-  // Convert a quotation: fill this new Tax Invoice from it. The number and date are new.
+  // Convert a quotation: fill this new Tax Invoice (or Purchase Order) from it. The number and date are new.
   useEffect(() => {
     if (!convertFrom || !active?.id) return;
     api(`/api/sales/${convertFrom}`).then((q) => {
       if (q.documentType !== "Quotation" || q.status === "Converted") throw new Error("This quotation cannot be converted");
       const { notes: plain, metadata } = parseInvoiceNotes(q.notes || "");
-      setDocType("Tax Invoice");
-      setCustomerId(q.customerId || "");
+      const targetType = search.get("type") === "Purchase Order" ? "Purchase Order" : "Tax Invoice";
+      setDocType(targetType);
+      if (targetType === "Purchase Order") {
+        setSupplierId(q.supplierId || "");
+        setCustomerId("");
+      } else {
+        setCustomerId(q.customerId || "");
+        setSupplierId("");
+      }
       setItems(q.items?.length ? q.items : [blankItem()]);
       setDiscount(Number(q.discount) || 0);
       setNotes(plain);
@@ -117,16 +131,23 @@ export default function CreateInvoicePage() {
     });
   }, [convertFrom, active?.id]);
 
-  // Alt+C quick create: add the new customer/item to the lists (and select a new customer).
+  // Alt+C quick create: add the new customer/supplier/item to the lists (and select a new party).
   useEffect(() => {
     const added = (e) => {
       const { kind, record } = e.detail;
-      if (kind === "customer") { setCustomers((l) => [...l, record]); setCustomerId(record.id); }
-      else {
+      if (kind === "customer") {
+        setCustomers((l) => [...l, record]);
+        setCustomerId(record.id);
+        if (docTypeRef.current === "Quotation") setSupplierId("");
+      } else if (kind === "supplier") {
+        setSuppliers((l) => [...l, record]);
+        setSupplierId(record.id);
+        if (docTypeRef.current === "Quotation") setCustomerId("");
+      } else {
         setInventory((l) => [...l, record]);
         // Link the invoice row that asked for this item, so its stock is tracked.
         setItems((arr) => arr.map((it) => !it.inventoryId && it.name?.trim().toLowerCase() === record.name?.trim().toLowerCase()
-          ? { ...it, inventoryId: record.id, name: record.name, hsnCode: record.hsnCode || "", sellingPrice: Number(record.sellingPrice) || 0, gstRate: Number(record.gstRate) || 0, unit: record.unit || "PCS", consumablesUsed: [] }
+          ? { ...it, inventoryId: record.id, name: record.name, description: it.description || record.description || "", hsnCode: record.hsnCode || "", sellingPrice: Number(record.sellingPrice) || 0, gstRate: Number(record.gstRate) || 0, unit: record.unit || "PCS", consumablesUsed: [] }
           : it));
       }
     };
@@ -143,23 +164,29 @@ export default function CreateInvoicePage() {
   }, [docType, allSales, numberDirty, numberFormat, invoiceDate]);
 
   const dt = getDocumentType(docType);
+  const isPO = dt.value === "Purchase Order";
+  const isQuote = dt.value === "Quotation";
   // allSales is newest first, so the first match is the last number issued for this document type.
   const previousNumber = allSales.find((s) => (s.documentType || "Tax Invoice") === docType)?.invoiceNumber || "";
   const customer = customers.find((c) => c.id === customerId);
+  const supplier = suppliers.find((s) => s.id === supplierId);
+  const party = isPO ? supplier : (isQuote && supplierId) ? supplier : customer;
   const supplierStateCode = active?.stateCode || gstStateFromGstin(active?.gstNumber || "");
-  const recipientStateCode = customer?.stateCode || gstStateFromGstin(customer?.gstNumber || "") || supplierStateCode;
+  const recipientStateCode = party?.stateCode || gstStateFromGstin(party?.gstNumber || "") || supplierStateCode;
 
   const computed = useMemo(() => {
-    // Same rule as the server: without a GSTIN every line is priced at 0% GST.
-    const priced = gstOn ? items : items.map((it) => ({ ...it, gstRate: 0 }));
-    const c = computeInvoice({ items: priced, supplierStateCode, recipientStateCode, invoiceDiscount: Number(discount) || 0, roundToRupee: dt.taxable });
+    // Same rule as the server: without a GSTIN every line is priced at 0% GST; POs carry no rates.
+    const priced = isPO
+      ? items.map((it) => ({ ...it, sellingPrice: 0, discount: 0, gstRate: 0 }))
+      : (gstOn ? items : items.map((it) => ({ ...it, gstRate: 0 })));
+    const c = computeInvoice({ items: priced, supplierStateCode, recipientStateCode, invoiceDiscount: isPO ? 0 : (Number(discount) || 0), roundToRupee: dt.taxable });
     if (!dt.taxable) {
       for (const it of c.items) { it.cgst = it.sgst = it.igst = 0; it.total = it.taxable; }
       c.cgst = c.sgst = c.igst = 0;
       c.grandTotal = c.subtotal;
     }
     return c;
-  }, [items, supplierStateCode, recipientStateCode, discount, dt.taxable, gstOn]);
+  }, [items, supplierStateCode, recipientStateCode, discount, dt.taxable, gstOn, isPO]);
 
   const overPaid = dt.affectsOutstanding && !editId && Number(amountPaid) > computed.grandTotal + 0.001 && !excessOk;
 
@@ -175,8 +202,9 @@ export default function CreateInvoicePage() {
     setItem(i, {
       inventoryId: inv.id,
       name: inv.name,
+      description: inv.description || "",
       hsnCode: inv.hsnCode || "",
-      sellingPrice: Number(inv.sellingPrice) || 0,
+      sellingPrice: isPO ? 0 : (Number(inv.sellingPrice) || 0),
       gstRate: Number(inv.gstRate) || 0,
       unit: inv.unit || "PCS",
       consumablesUsed: []
@@ -191,13 +219,13 @@ export default function CreateInvoicePage() {
     if (!name || it.inventoryId || declinedItems.current.has(name.toLowerCase())) return;
     const key = name.toLowerCase();
     if (inventory.some((x) => [x.name, x.sku, x.barcode].some((v) => v?.trim().toLowerCase() === key))) return;
-    setAskItem({ name, hsnCode: it.hsnCode || "", unit: it.unit || "PCS", sellingPrice: it.sellingPrice || "", gstRate: it.gstRate ?? 18 });
+    setAskItem({ name, description: it.description || "", hsnCode: it.hsnCode || "", unit: it.unit || "PCS", sellingPrice: it.sellingPrice || "", gstRate: it.gstRate ?? 18 });
   }
   function declineAskedItem() { declinedItems.current.add(askItem.name.toLowerCase()); setAskItem(null); }
   function addAskedItem() {
-    const { name, hsnCode, unit, sellingPrice, gstRate } = askItem;
+    const { name, description, hsnCode, unit, sellingPrice, gstRate } = askItem;
     setAskItem(null);
-    window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "item", prefill: { name, hsnCode, unit, sellingPrice: String(sellingPrice), gstRate } } }));
+    window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "item", prefill: { name, description, hsnCode, unit, sellingPrice: String(sellingPrice), gstRate } } }));
   }
 
   // Stock items only: the Electrical Works line itself is not a part.
@@ -227,10 +255,39 @@ export default function CreateInvoicePage() {
     setInvoiceNumber(nextInvoiceNumber(allSales.map((s) => s.invoiceNumber), dt.prefix, numberFormat, invoiceDate));
   }
 
+  function activePartyPayload() {
+    if (isPO) return { customerId: null, supplierId: supplierId || null };
+    if (isQuote && supplierId) return { customerId: null, supplierId };
+    return { customerId: customerId || null, supplierId: null };
+  }
+
+  function effectiveTransport() {
+    return isPO ? { ...transport, consigneeSameAsBuyer: false } : transport;
+  }
+
+  function fillShipToFromCompany() {
+    if (!active) return;
+    const cityLine = [active.city, active.pincode].filter(Boolean).join("-");
+    const fullAddr = [active.address, cityLine].filter(Boolean).join(", ");
+    setTransport((t) => ({
+      ...t,
+      consigneeSameAsBuyer: false,
+      consigneeName: active.name || "",
+      consigneeAddress: fullAddr,
+      consigneePhone: active.phone || "",
+      consigneeGst: active.gstNumber || "",
+      consigneeStateCode: active.stateCode || gstStateFromGstin(active.gstNumber || "") || "",
+      consigneeState: active.state || ""
+    }));
+  }
+
   /** Builds the PDF of the bill as it is now, for checking. Nothing is saved. */
   async function previewDraft() {
     const named = items.filter((i) => i.name);
-    if (!customerId || named.length === 0) return toast({ type: "error", title: "Pick a customer and add an item to preview" });
+    const partyIds = activePartyPayload();
+    if ((!partyIds.customerId && !partyIds.supplierId) || named.length === 0) {
+      return toast({ type: "error", title: `Pick a ${isPO ? "supplier" : isQuote ? "supplier or customer" : "customer"} and add an item to preview` });
+    }
     setPreviewing(true);
     try {
       const res = await fetch("/api/sales/preview", {
@@ -238,14 +295,18 @@ export default function CreateInvoicePage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           companyId: active.id,
-          customerId,
+          ...partyIds,
           documentType: docType,
           invoiceNumber: invoiceNumber.trim(),
           invoiceDate,
           dueDate,
-          items: named.map((it) => ({ ...it, consumablesUsed: docType === "Tax Invoice" ? it.consumablesUsed || [] : [] })),
-          discount: Number(discount) || 0,
-          notes: formatInvoiceNotes(notes, transport)
+          items: named.map((it) => ({
+            ...it,
+            ...(isPO ? { sellingPrice: 0, gstRate: 0, discount: 0 } : {}),
+            consumablesUsed: docType === "Tax Invoice" ? it.consumablesUsed || [] : []
+          })),
+          discount: isPO ? 0 : (Number(discount) || 0),
+          notes: formatInvoiceNotes(notes, effectiveTransport())
         })
       });
       if (!res.ok) {
@@ -265,16 +326,23 @@ export default function CreateInvoicePage() {
   }
 
   async function save() {
-    if (!customerId) return toast({ type: "error", title: "Pick a customer" });
+    const partyIds = activePartyPayload();
+    if (!partyIds.customerId && !partyIds.supplierId) {
+      return toast({ type: "error", title: isPO ? "Pick a supplier" : isQuote ? "Pick a supplier or customer" : "Pick a customer" });
+    }
     // Rows with no item name (the blank row auto-add leaves at the bottom) are not saved.
     const named = items.filter((i) => i.name);
     if (named.length === 0) return toast({ type: "error", title: "Add at least one named item" });
     if (overPaid) return toast({ type: "error", title: "Amount received is more than the total", message: "Re-edit it, or choose Ignore and save anyway." });
     setSaving(true);
     try {
-      // Consumables are issued on a Tax Invoice only; other documents carry none.
-      const lines = named.map((it) => ({ ...it, consumablesUsed: docType === "Tax Invoice" ? it.consumablesUsed || [] : [] }));
-      const common = { invoiceDate, dueDate, items: lines, discount: Number(discount) || 0, notes: formatInvoiceNotes(notes, transport) };
+      // Consumables are issued on a Tax Invoice only; other documents carry none. POs carry no rates.
+      const lines = named.map((it) => ({
+        ...it,
+        ...(isPO ? { sellingPrice: 0, gstRate: 0, discount: 0 } : {}),
+        consumablesUsed: docType === "Tax Invoice" ? it.consumablesUsed || [] : []
+      }));
+      const common = { invoiceDate, dueDate, items: lines, discount: isPO ? 0 : (Number(discount) || 0), notes: formatInvoiceNotes(notes, effectiveTransport()) };
       const saved = editId
         ? await api(`/api/sales/${editId}`, { method: "PUT", body: JSON.stringify(common) })
         : await api("/api/sales", {
@@ -283,9 +351,9 @@ export default function CreateInvoicePage() {
             ...common,
             documentType: docType,
             invoiceNumber: invoiceNumber.trim(),
-            customerId,
+            ...partyIds,
             amountPaid: Number(amountPaid) || 0,
-            convertFromId: convertFrom || null
+            convertFromId: (convertFrom && docType === "Tax Invoice") ? convertFrom : null
           })
         });
       toast({ type: "success", title: editId ? `${docType} updated` : `${docType} created`, message: saved.invoiceNumber });
@@ -350,15 +418,74 @@ export default function CreateInvoicePage() {
                 )}
               </div>
             </Field>
-            <Field label="Customer *">
-              <Select disabled={!!editId} value={customerId} onChange={(e) => e.target.value === NEW_CUSTOMER
-                ? window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "customer" } }))
-                : setCustomerId(e.target.value)}>
-                <option value="">Select customer…</option>
-                <option value={NEW_CUSTOMER}>+ Add new customer…</option>
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.gstNumber ? ` · ${c.gstNumber}` : ""}</option>)}
-              </Select>
-            </Field>
+            {isPO ? (
+              <Field label="Supplier (Receiver) *">
+                <Select
+                  disabled={!!editId}
+                  value={supplierId}
+                  onChange={(e) => {
+                    if (e.target.value === NEW_SUPPLIER) {
+                      window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "supplier" } }));
+                    } else {
+                      setSupplierId(e.target.value);
+                      setCustomerId("");
+                    }
+                  }}
+                >
+                  <option value="">Select supplier…</option>
+                  <option value={NEW_SUPPLIER}>+ Add new supplier…</option>
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.gstNumber ? ` · ${s.gstNumber}` : ""}</option>)}
+                </Select>
+              </Field>
+            ) : isQuote ? (
+              <Field label="Supplier / Customer *">
+                <Select
+                  disabled={!!editId}
+                  value={supplierId ? `supplier:${supplierId}` : customerId ? `customer:${customerId}` : ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === NEW_SUPPLIER) {
+                      window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "supplier" } }));
+                    } else if (v === NEW_CUSTOMER) {
+                      window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "customer" } }));
+                    } else if (v.startsWith("supplier:")) {
+                      setSupplierId(v.slice("supplier:".length));
+                      setCustomerId("");
+                    } else if (v.startsWith("customer:")) {
+                      setCustomerId(v.slice("customer:".length));
+                      setSupplierId("");
+                    } else {
+                      setCustomerId("");
+                      setSupplierId("");
+                    }
+                  }}
+                >
+                  <option value="">Select supplier or customer…</option>
+                  <option value={NEW_SUPPLIER}>+ Add new supplier…</option>
+                  <option value={NEW_CUSTOMER}>+ Add new customer…</option>
+                  {suppliers.length > 0 && (
+                    <optgroup label="Suppliers">
+                      {suppliers.map((s) => <option key={`s-${s.id}`} value={`supplier:${s.id}`}>{s.name}{s.gstNumber ? ` · ${s.gstNumber}` : ""}</option>)}
+                    </optgroup>
+                  )}
+                  {customers.length > 0 && (
+                    <optgroup label="Customers">
+                      {customers.map((c) => <option key={`c-${c.id}`} value={`customer:${c.id}`}>{c.name}{c.gstNumber ? ` · ${c.gstNumber}` : ""}</option>)}
+                    </optgroup>
+                  )}
+                </Select>
+              </Field>
+            ) : (
+              <Field label="Customer *">
+                <Select disabled={!!editId} value={customerId} onChange={(e) => e.target.value === NEW_CUSTOMER
+                  ? window.dispatchEvent(new CustomEvent(OPEN_QUICK_CREATE, { detail: { kind: "customer" } }))
+                  : setCustomerId(e.target.value)}>
+                  <option value="">Select customer…</option>
+                  <option value={NEW_CUSTOMER}>+ Add new customer…</option>
+                  {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.gstNumber ? ` · ${c.gstNumber}` : ""}</option>)}
+                </Select>
+              </Field>
+            )}
             <Field label="Date"><Input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} /></Field>
             <Field label={dt.value === "Purchase Order" ? "Expected delivery" : "Due date"}>
               <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
@@ -371,16 +498,101 @@ export default function CreateInvoicePage() {
           </CardContent>
         </Card>
 
+        {isPO && (
+          <Card>
+            <CardHeader className="flex justify-between items-center flex-row flex-wrap gap-2">
+              <div>
+                <CardTitle>PO Parties — Receiver (Supplier) &amp; Ship To (Project Address)</CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Printed on the Purchase Order: Receiver is the selected supplier and Ship To is the project delivery address.
+                </p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={fillShipToFromCompany}>
+                Fill Ship To from company address
+              </Button>
+            </CardHeader>
+            <CardContent className="grid gap-6 lg:grid-cols-3">
+              <div className="rounded-md border bg-muted/20 p-4 space-y-1.5 text-sm">
+                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Receiver (Supplier)</div>
+                {supplier ? (
+                  <>
+                    <div className="font-semibold text-base">{supplier.name}</div>
+                    {supplier.address && <div className="text-xs text-muted-foreground whitespace-pre-line">{supplier.address}</div>}
+                    {supplier.gstNumber && <div className="text-xs"><span className="text-muted-foreground">GSTIN:</span> {supplier.gstNumber}</div>}
+                    {supplier.phone && <div className="text-xs"><span className="text-muted-foreground">Phone:</span> {supplier.phone}</div>}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Select a supplier above to populate receiver details.</p>
+                )}
+              </div>
+              <div className="lg:col-span-2 grid gap-4 md:grid-cols-2">
+                <Field label="Project / Site Name (Ship To)">
+                  <Input
+                    placeholder={active?.name || "e.g. Skyline Tower Site"}
+                    value={transport.consigneeName}
+                    onChange={(e) => setTransport({ ...transport, consigneeSameAsBuyer: false, consigneeName: e.target.value })}
+                  />
+                </Field>
+                <Field label="Site Contact / Phone">
+                  <Input
+                    placeholder={active?.phone || "Phone"}
+                    value={transport.consigneePhone}
+                    onChange={(e) => setTransport({ ...transport, consigneeSameAsBuyer: false, consigneePhone: e.target.value })}
+                  />
+                </Field>
+                <Field label="Ship To GSTIN (optional)">
+                  <Input
+                    placeholder={active?.gstNumber || "Optional"}
+                    value={transport.consigneeGst}
+                    onChange={(e) => {
+                      const v = e.target.value.toUpperCase();
+                      setTransport({
+                        ...transport,
+                        consigneeSameAsBuyer: false,
+                        consigneeGst: v,
+                        consigneeStateCode: v.length >= 2 ? v.substring(0, 2) : transport.consigneeStateCode
+                      });
+                    }}
+                  />
+                </Field>
+                <Field label="Delivery State">
+                  <Select
+                    value={transport.consigneeStateCode || ""}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      const s = STATES.find(([c]) => c === code);
+                      setTransport({ ...transport, consigneeSameAsBuyer: false, consigneeStateCode: code, consigneeState: s ? s[1] : "" });
+                    }}
+                  >
+                    <option value="">{active?.state ? `${active.stateCode || ""} — ${active.state} (Company default)` : "—"}</option>
+                    {STATES.map(([code, name]) => <option key={code} value={code}>{code} — {name}</option>)}
+                  </Select>
+                </Field>
+                <div className="md:col-span-2">
+                  <Field label="Project Delivery Address (Ship To)">
+                    <Textarea
+                      rows={2}
+                      placeholder={active?.address || "Enter project / site delivery address"}
+                      value={transport.consigneeAddress}
+                      onChange={(e) => setTransport({ ...transport, consigneeSameAsBuyer: false, consigneeAddress: e.target.value })}
+                    />
+                  </Field>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader className="flex justify-between items-center flex-row">
-            <CardTitle>Transport & Consignee Details</CardTitle>
+            <CardTitle>{isPO ? "Dispatch & Order Terms" : "Transport & Consignee Details"}</CardTitle>
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setShowTransport(!showTransport)}
             >
-              {showTransport ? "Hide details" : "Add dispatch / consignee details"}
+              {showTransport ? "Hide details" : isPO ? "Add dispatch / order terms" : "Add dispatch / consignee details"}
             </Button>
           </CardHeader>
           {showTransport && (
@@ -399,6 +611,7 @@ export default function CreateInvoicePage() {
                 <Field label="E-way Bill Number"><Input value={transport.ewayNumber} onChange={(e) => setTransport({ ...transport, ewayNumber: e.target.value })} /></Field>
               </div>
 
+              {!isPO && (
               <div className="border-t pt-4 space-y-4">
                 <div className="flex items-center gap-2">
                   <input
@@ -449,6 +662,7 @@ export default function CreateInvoicePage() {
                   </div>
                 )}
               </div>
+              )}
             </CardContent>
           )}
         </Card>
@@ -458,11 +672,13 @@ export default function CreateInvoicePage() {
       <Card>
         <CardHeader className="flex-row items-center justify-between">
           <CardTitle>Items</CardTitle>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setShowCost((s) => !s)}>
-              {showCost ? "Hide purchase rate" : "Show purchase rate"}
-            </Button>
-          </div>
+          {!isPO && (
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => setShowCost((s) => !s)}>
+                {showCost ? "Hide purchase rate" : "Show purchase rate"}
+              </Button>
+            </div>
+          )}
         </CardHeader>
         <CardContent className="space-y-2" data-grid>
           <datalist id="gst-unit-list">
@@ -490,7 +706,14 @@ export default function CreateInvoicePage() {
                   onPick={(inv) => pickInventory(i, inv)}
                   onBlur={() => checkNewItem(i)}
                 />
-                {showCost && (() => {
+                <Textarea
+                  rows={it.description && it.description.includes("\n") ? 2 : 1}
+                  placeholder="Product description (optional)"
+                  value={it.description || ""}
+                  onChange={(e) => setItem(i, { description: e.target.value })}
+                  className="mt-1 min-h-[30px] py-1 px-2 text-xs text-muted-foreground resize-y"
+                />
+                {showCost && !isPO && (() => {
                   // Linked item, or else a stock item whose name / SKU matches the typed text (typing clears the link).
                   const typed = (it.name || "").trim().toLowerCase();
                   const stock = inventory.find((x) => x.id === it.inventoryId)
@@ -555,9 +778,11 @@ export default function CreateInvoicePage() {
         <Card>
           <CardHeader><CardTitle>Payment</CardTitle></CardHeader>
           <CardContent className="space-y-3">
-            <Field label="Document-level discount (₹)">
-              <Input type="number" min={0} step="0.01" value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
-            </Field>
+            {!isPO && (
+              <Field label="Document-level discount (₹)">
+                <Input type="number" min={0} step="0.01" value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+              </Field>
+            )}
             {editId && dt.affectsOutstanding ? (
               <p className="text-xs text-muted-foreground">Payments are recorded on the invoice page, not here.</p>
             ) : dt.affectsOutstanding ? (
@@ -578,7 +803,9 @@ export default function CreateInvoicePage() {
               </>
             ) : (
               <p className="text-xs text-muted-foreground">
-                {dt.value} doesn't track payments — convert to a Tax Invoice when goods/services are delivered.
+                {isPO
+                  ? "Purchase Order has no rates or payments — record the supplier bill under Purchases when goods arrive."
+                  : `${dt.value} doesn't track payments — convert to a Tax Invoice when goods/services are delivered.`}
               </p>
             )}
           </CardContent>
@@ -587,25 +814,37 @@ export default function CreateInvoicePage() {
         <Card>
           <CardHeader><CardTitle>Summary</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
-            {computed.invoiceDiscount > 0 && (<>
-              <Row label="Gross value" value={formatINR(computed.gross)} />
-              <Row label="Less: discount" value={"- " + formatINR(computed.invoiceDiscount)} />
-            </>)}
-            <Row label="Taxable value" value={formatINR(computed.subtotal)} />
-            {dt.taxable && gstOn && (computed.interstate
-              ? <Row label="IGST" value={formatINR(computed.igst)} />
-              : (<><Row label="CGST" value={formatINR(computed.cgst)} /><Row label="SGST" value={formatINR(computed.sgst)} /></>))}
-            {dt.taxable && computed.roundOff !== 0 && <Row label="Round off" value={formatINR(computed.roundOff)} />}
-            <div className="border-t pt-2">
-              <Row label={<strong>Grand Total</strong>} value={<strong>{formatINR(computed.grandTotal)}</strong>} />
-            </div>
-            <div className="text-[11px] text-muted-foreground pt-1">
-              {!dt.taxable
-                ? "Non-taxable document — no GST applied."
-                : !gstOn
-                  ? "No GST: add the company GSTIN in Company settings to bill with GST."
-                  : (computed.interstate ? "Interstate (IGST)" : "Intrastate (CGST + SGST)")}
-            </div>
+            {isPO ? (
+              <>
+                <Row label="Total items" value={items.filter((i) => i.name?.trim()).length} />
+                <Row label="Total quantity" value={items.filter((i) => i.name?.trim()).reduce((s, i) => s + (Number(i.quantity) || 0), 0).toFixed(2)} />
+                <div className="text-[11px] text-muted-foreground pt-1">
+                  Purchase Order — no rates or amounts printed.
+                </div>
+              </>
+            ) : (
+              <>
+                {computed.invoiceDiscount > 0 && (<>
+                  <Row label="Gross value" value={formatINR(computed.gross)} />
+                  <Row label="Less: discount" value={"- " + formatINR(computed.invoiceDiscount)} />
+                </>)}
+                <Row label="Taxable value" value={formatINR(computed.subtotal)} />
+                {dt.taxable && gstOn && (computed.interstate
+                  ? <Row label="IGST" value={formatINR(computed.igst)} />
+                  : (<><Row label="CGST" value={formatINR(computed.cgst)} /><Row label="SGST" value={formatINR(computed.sgst)} /></>))}
+                {dt.taxable && computed.roundOff !== 0 && <Row label="Round off" value={formatINR(computed.roundOff)} />}
+                <div className="border-t pt-2">
+                  <Row label={<strong>Grand Total</strong>} value={<strong>{formatINR(computed.grandTotal)}</strong>} />
+                </div>
+                <div className="text-[11px] text-muted-foreground pt-1">
+                  {!dt.taxable
+                    ? "Non-taxable document — no GST applied."
+                    : !gstOn
+                      ? "No GST: add the company GSTIN in Company settings to bill with GST."
+                      : (computed.interstate ? "Interstate (IGST)" : "Intrastate (CGST + SGST)")}
+                </div>
+              </>
+            )}
             <Button type="button" variant="outline" className="w-full mt-3" onClick={previewDraft} disabled={previewing || saving}>
               {previewing ? "Building preview…" : `Preview ${docType.toLowerCase()}`}
             </Button>

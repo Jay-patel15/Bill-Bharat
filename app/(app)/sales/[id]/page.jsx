@@ -11,7 +11,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { api, useCompany } from "@/components/company-context";
 import { useToast } from "@/components/ui/toast";
-import { formatINR, formatDate, getDocumentType, QUOTE_STATUSES } from "@/lib/utils";
+import { formatINR, formatDate, getDocumentType, parseInvoiceNotes, QUOTE_STATUSES } from "@/lib/utils";
 import { isGstCompany } from "@/lib/gst";
 import { navReplace } from "@/components/back-handler";
 
@@ -23,6 +23,10 @@ function invoiceMessage({ sale, partyName, companyName }) {
   const date = d && m && y ? `${d}-${MONTHS[Number(m) - 1]}-${y.slice(2)}` : "";
   const amount = Number(sale.total || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const isQuote = sale.documentType === "Quotation";
+  const isPO = sale.documentType === "Purchase Order";
+  if (isPO) {
+    return `Dear ${partyName}, please find attached Purchase Order generated on ${date}, P.O. No ${sale.invoiceNumber}, ${companyName}, Regards.`;
+  }
   return `Dear ${partyName}, your ${isQuote ? "quotation" : "invoice"} generated on ${date}, ${isQuote ? "Quotation" : "Invoice"} No ${sale.invoiceNumber}, Amount ${amount} Dr, ${companyName}, Regards.`;
 }
 
@@ -62,6 +66,8 @@ export default function SaleDetailPage({ params }) {
       }
       if (data.customerId) {
         try { setCustomer(await api(`/api/customers/${data.customerId}`)); } catch {}
+      } else if (data.supplierId) {
+        try { setCustomer(await api(`/api/suppliers/${data.supplierId}`)); } catch {}
       }
     } catch (e) {
       toast({ type: "error", title: "Could not load", message: e.message });
@@ -86,6 +92,8 @@ export default function SaleDetailPage({ params }) {
   const interstate = sale.supplierStateCode && sale.recipientStateCode && sale.supplierStateCode !== sale.recipientStateCode;
   // Only unpaid invoices can be edited (a document that takes payments and has money against it is locked).
   const isQuote = sale.documentType === "Quotation";
+  const isPO = sale.documentType === "Purchase Order";
+  const { metadata: saleMeta } = parseInvoiceNotes(sale.notes || "");
   // A converted quotation is locked: its invoice is the document to change now.
   const canEdit = !(getDocumentType(sale.documentType).affectsOutstanding && Number(sale.amountPaid) > 0) && sale.status !== "Converted";
 
@@ -151,8 +159,8 @@ export default function SaleDetailPage({ params }) {
       return toast({ type: "error", title: "Could not get the PDF", message: e.message });
     }
 
-    const subject = `${isQuote ? "Quotation" : "Invoice"} No ${sale.invoiceNumber}`;
-    const body = invoiceMessage({ sale, partyName: customer?.name || "Customer", companyName: active?.name || "" });
+    const subject = `${isPO ? "Purchase Order" : isQuote ? "Quotation" : "Invoice"} No ${sale.invoiceNumber}`;
+    const body = invoiceMessage({ sale, partyName: customer?.name || (isPO ? "Supplier" : "Customer"), companyName: active?.name || "" });
 
     // The desktop app cannot attach a file to a WhatsApp link. It saves the PDF, copies it to the
     // clipboard as a file and opens the chat; the user pastes it (Ctrl+V) or drags it in.
@@ -215,9 +223,15 @@ export default function SaleDetailPage({ params }) {
             </Button>
           )}
           {isQuote && sale.status !== "Converted" && (
-            <Button onClick={() => router.push(`/sales/create-invoice?convertFrom=${sale.id}`)} title="Make a Tax Invoice from this quotation">
-              <FileText className="h-4 w-4" /> Convert to invoice
-            </Button>
+            sale.supplierId && !sale.customerId ? (
+              <Button onClick={() => router.push(`/sales/create-invoice?type=${encodeURIComponent("Purchase Order")}&convertFrom=${sale.id}`)} title="Make a Purchase Order from this quotation">
+                <FileText className="h-4 w-4" /> Create Purchase Order
+              </Button>
+            ) : (
+              <Button onClick={() => router.push(`/sales/create-invoice?convertFrom=${sale.id}`)} title="Make a Tax Invoice from this quotation">
+                <FileText className="h-4 w-4" /> Convert to invoice
+              </Button>
+            )
           )}
           {isQuote && sale.convertedToId && (
             <Button variant="outline" onClick={() => router.push(`/sales/${sale.convertedToId}`)}>Open invoice</Button>
@@ -231,6 +245,35 @@ export default function SaleDetailPage({ params }) {
         </div>
       </div>
 
+      {isPO && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Receiver (Supplier)</CardTitle></CardHeader>
+            <CardContent className="text-sm space-y-1">
+              <div className="font-semibold text-base">{customer?.name || "—"}</div>
+              {customer?.address && <div className="text-xs text-muted-foreground whitespace-pre-line">{customer.address}</div>}
+              {customer?.gstNumber && <div className="text-xs"><span className="text-muted-foreground">GSTIN:</span> {customer.gstNumber}</div>}
+              {customer?.phone && <div className="text-xs"><span className="text-muted-foreground">Tel:</span> {customer.phone}</div>}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Ship To (Project Address)</CardTitle></CardHeader>
+            <CardContent className="text-sm space-y-1">
+              <div className="font-semibold text-base">{saleMeta?.consigneeName || active?.name || "—"}</div>
+              {(saleMeta?.consigneeAddress || active?.address) && (
+                <div className="text-xs text-muted-foreground whitespace-pre-line">{saleMeta?.consigneeAddress || active?.address}</div>
+              )}
+              {(saleMeta?.consigneeGst || active?.gstNumber) && (
+                <div className="text-xs"><span className="text-muted-foreground">GSTIN:</span> {saleMeta?.consigneeGst || active?.gstNumber}</div>
+              )}
+              {(saleMeta?.consigneePhone || active?.phone) && (
+                <div className="text-xs"><span className="text-muted-foreground">Tel:</span> {saleMeta?.consigneePhone || active?.phone}</div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle>Items</CardTitle></CardHeader>
@@ -239,20 +282,33 @@ export default function SaleDetailPage({ params }) {
               <THead>
                 <TR>
                   <TH>Item</TH><TH>HSN</TH><TH className="text-right">Qty</TH><TH>Unit</TH>
-                  <TH className="text-right">Rate</TH>{gstOn && <TH className="text-right">Tax</TH>}
-                  <TH className="text-right">Total</TH>
+                  {!isPO && (
+                    <>
+                      <TH className="text-right">Rate</TH>{gstOn && <TH className="text-right">Tax</TH>}
+                      <TH className="text-right">Total</TH>
+                    </>
+                  )}
                 </TR>
               </THead>
               <TBody>
                 {items.map((it, i) => (
                   <TR key={i}>
-                    <TD>{it.name}</TD>
+                    <TD>
+                      <div className={it.description ? "font-semibold" : ""}>{it.name}</div>
+                      {it.description ? (
+                        <div className="text-xs italic text-muted-foreground whitespace-pre-line pl-2 mt-0.5">{it.description}</div>
+                      ) : null}
+                    </TD>
                     <TD>{it.hsnCode || "—"}</TD>
                     <TD className="text-right">{it.quantity}</TD>
                     <TD>{it.unit || "PCS"}</TD>
-                    <TD className="text-right">{formatINR(it.sellingPrice)}</TD>
-                    {gstOn && <TD className="text-right">{formatINR((it.cgst || 0) + (it.sgst || 0) + (it.igst || 0))}</TD>}
-                    <TD className="text-right font-medium">{formatINR(it.total)}</TD>
+                    {!isPO && (
+                      <>
+                        <TD className="text-right">{formatINR(it.sellingPrice)}</TD>
+                        {gstOn && <TD className="text-right">{formatINR((it.cgst || 0) + (it.sgst || 0) + (it.igst || 0))}</TD>}
+                        <TD className="text-right font-medium">{formatINR(it.total)}</TD>
+                      </>
+                    )}
                   </TR>
                 ))}
               </TBody>
@@ -261,27 +317,36 @@ export default function SaleDetailPage({ params }) {
         </Card>
 
         <Card>
-          <CardHeader><CardTitle>Totals</CardTitle></CardHeader>
+          <CardHeader><CardTitle>{isPO ? "Summary" : "Totals"}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <Row label="Subtotal" value={formatINR(sale.subtotal)} />
-            {gstOn && (interstate
-              ? <Row label="IGST" value={formatINR(sale.igst)} />
-              : (<><Row label="CGST" value={formatINR(sale.cgst)} /><Row label="SGST" value={formatINR(sale.sgst)} /></>))}
-            {Number(sale.discount) ? <Row label="Discount" value={"- " + formatINR(sale.discount)} /> : null}
-            <div className="border-t pt-2">
-              <Row label={<strong>Grand total</strong>} value={<strong>{formatINR(sale.total)}</strong>} />
-              {!isQuote && <Row label="Paid" value={formatINR(totalPaid)} />}
-              <Row label="Status" value={isQuote && sale.status !== "Converted" ? (
-                <Select value={sale.status} onChange={(e) => setQuoteStatus(e.target.value)} className="h-8 w-36 py-1">
-                  {QUOTE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-                </Select>
-              ) : <StatusBadge status={sale.status} />} />
-            </div>
+            {isPO ? (
+              <>
+                <Row label="Total items" value={items.length} />
+                <Row label="Total quantity" value={items.reduce((s, it) => s + (Number(it.quantity) || 0), 0).toFixed(2)} />
+              </>
+            ) : (
+              <>
+                <Row label="Subtotal" value={formatINR(sale.subtotal)} />
+                {gstOn && (interstate
+                  ? <Row label="IGST" value={formatINR(sale.igst)} />
+                  : (<><Row label="CGST" value={formatINR(sale.cgst)} /><Row label="SGST" value={formatINR(sale.sgst)} /></>))}
+                {Number(sale.discount) ? <Row label="Discount" value={"- " + formatINR(sale.discount)} /> : null}
+                <div className="border-t pt-2">
+                  <Row label={<strong>Grand total</strong>} value={<strong>{formatINR(sale.total)}</strong>} />
+                  {!isQuote && <Row label="Paid" value={formatINR(totalPaid)} />}
+                  <Row label="Status" value={isQuote && sale.status !== "Converted" ? (
+                    <Select value={sale.status} onChange={(e) => setQuoteStatus(e.target.value)} className="h-8 w-36 py-1">
+                      {QUOTE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                    </Select>
+                  ) : <StatusBadge status={sale.status} />} />
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
 
-      {!isQuote && (
+      {!isQuote && !isPO && (
         <PaymentSection
           total={sale.total}
           payments={payments}
