@@ -9,7 +9,7 @@ export async function POST(req, { params }) {
       const sale = await findById("sales", params.id);
       if (!sale) return fail("Sale not found", 404);
       await assertCompanyAccess(user, sale.companyId);
-      if (sale.documentType === "Quotation" || sale.documentType === "Purchase Order") {
+      if (sale.documentType === "Quotation" || sale.documentType === "Purchase Order" || sale.documentType === "Delivery Challan") {
         return fail(`A ${sale.documentType.toLowerCase()} takes no payments`, 400);
       }
 

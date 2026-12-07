@@ -2,7 +2,7 @@ import { fail, ok, readBody, withUser } from "@/lib/api";
 import { assertCompanyAccess, getCompanyIdFromRequest, findById, findOne, findWhere, insert, transaction, getSetting } from "@/lib/db";
 import { checkConsumables, moveStock } from "@/lib/consumables";
 import { mergeTemplate, templateKey } from "@/lib/invoice-template";
-import { priceSale, resolveSaleParty, syncSellingRates, quoteStatusFor, quoteToConvert, markConverted } from "@/lib/sales";
+import { priceSale, resolveSaleParty, saleAffectsStock, syncSellingRates, quoteStatusFor, quoteToConvert, markConverted } from "@/lib/sales";
 import { getDocumentType, nextInvoiceNumber, formatInvoiceNotes, parseInvoiceNotes, localDate } from "@/lib/utils";
 import { recordSaleAccounting, addPayment } from "@/lib/accounting";
 import { saleSchema } from "@/lib/validations";
@@ -39,8 +39,8 @@ export async function POST(req) {
         customerId: data.customerId,
         supplierId: data.supplierId
       });
-      if (docType.affectsOutstanding && kind !== "customer") {
-        return fail("A Tax Invoice requires a customer", 400);
+      if (docType.value !== "Purchase Order" && docType.value !== "Delivery Challan" && kind !== "customer") {
+        return fail(`A ${docType.value} requires a customer`, 400);
       }
 
       // Saving a quotation as an invoice: the quotation is marked Converted in the same transaction below.
@@ -54,6 +54,16 @@ export async function POST(req) {
       }
 
       const { notes: plainNotes, metadata: existingMeta } = parseInvoiceNotes(data.notes || "");
+      // When a Delivery Challan is issued against a Tax Invoice (already deducted stock) or a PO (supplier order), do not reduce inventory again.
+      if (docType.value === "Delivery Challan" && existingMeta?.sourceSaleId) {
+        const src = await findById("sales", existingMeta.sourceSaleId);
+        if (src && src.companyId === companyId) {
+          existingMeta.sourceDocType = src.documentType || "Tax Invoice";
+          existingMeta.sourceDocNumber = src.invoiceNumber || "";
+          existingMeta.sourceDocDate = src.invoiceDate || "";
+          existingMeta.skipStock = existingMeta.sourceDocType === "Tax Invoice" || existingMeta.sourceDocType === "Purchase Order";
+        }
+      }
       const finalNotes = formatInvoiceNotes(plainNotes, existingMeta);
       const paidNow = Number(data.amountPaid) || 0;
 
@@ -86,13 +96,13 @@ export async function POST(req) {
           sgst: computed.sgst,
           igst: computed.igst,
           total: computed.grandTotal,
-          // Bills take their paid amount from payment rows (below); other documents keep the figure as typed.
-          amountPaid: docType.affectsOutstanding || docType.value === "Quotation" || docType.value === "Purchase Order" ? 0 : paidNow,
+          // Bills take their paid amount from payment rows (below); non-payable documents keep 0.
+          amountPaid: docType.affectsOutstanding || docType.value === "Quotation" || docType.value === "Purchase Order" || docType.value === "Delivery Challan" ? 0 : paidNow,
           status: docType.affectsOutstanding
             ? "Unpaid"
             : docType.value === "Quotation"
               ? quoteStatusFor(data.status)
-              : docType.value === "Purchase Order"
+              : (docType.value === "Purchase Order" || docType.value === "Delivery Challan")
                 ? ""
                 : (data.status || "Unpaid"),
           notes: finalNotes,
@@ -100,7 +110,7 @@ export async function POST(req) {
         });
 
         if (fromQuote) await markConverted(fromQuote, created.id, user.id);
-        if (docType.affectsStock) await moveStock(companyId, computed.items, -1, user.id);
+        if (saleAffectsStock(docType, existingMeta)) await moveStock(companyId, computed.items, -1, user.id);
         if (docType.value === "Tax Invoice") await syncSellingRates(companyId, computed.items, user.id);
 
         if (!docType.affectsOutstanding) return created;

@@ -149,15 +149,18 @@ On the invoice page:
 
 ### Quotations & Purchase Orders
 
-- **Quotations** (`QT` prefix) are price offers. They change no stock, no ledger, no party balance, and no GST or sales total, and take no payment.
-  - **Party:** choose from either **Suppliers** or **Customers** (or add one on the fly).
+- **Quotations** (`QT` prefix) are price offers for **Customers**. They change no stock, no ledger, no party balance, and no GST or sales total, and take no payment.
+  - **Party:** pick a **Customer** (or add one with `+ Add new customer…` / `Alt+C`). Quotations do not list suppliers.
   - **Create:** pick *Quotation* in the pill bar on the invoice form. Its *Valid till* date appears in the Dates card; it prints as *This quotation is valid till DD/MM/YYYY.*
   - **Status:** *Draft*, *Sent* or *Accepted* from the dropdown on the quotation page. *Converted* is set automatically when converted.
-  - **Edit & Convert:** revise items, rates or dates until converted. A customer quotation converts to a **Tax Invoice**; a supplier quotation has **Create Purchase Order**. Deleting the resulting invoice reopens the quotation as *Accepted*.
+  - **Edit & Convert:** revise items, rates or dates until converted; **Convert to invoice** makes a **Tax Invoice**. Deleting the resulting invoice reopens the quotation as *Accepted*.
   - **Preview, print & style:** *Print / Save PDF* or *Preview quotation*; *Settings → Invoice templates → Quotation template* controls its layout and market-price note. WhatsApp and email say *quotation* and *Quotation No*.
 - **Purchase Orders** (`PO` prefix) are orders sent to a **Supplier**. They carry **no rates, taxes, discounts, amounts, or `Paid`/`Unpaid` payment status**, and never affect stock, ledger, or sales totals.
-  - **Receiver & Ship To:** pick the **Supplier (Receiver)** from the suppliers list and enter **Ship To (Project Address)** (with a one-click *Fill Ship To from company address* button).
+  - **Receiver & Ship To:** pick the **Supplier (Receiver)** from the suppliers list and optionally fill **Ship To (Project Address)** via the **From customer list** selector, the **Company details** button, or **manual entry** (keeping fields empty leaves Ship To empty without falling back to company defaults).
   - **Items & PDF:** items take Name, optional Product description, HSN, Qty and Unit (no Rate, GST% or Amount). The A4 PDF keeps the same layout, printing `P.O. No.` / `P.O. Dt.`, `Name Of Receiver (Supplier)` on the left, `Ship To (Project Address)` on the right, item quantities with `Total Quantity`, terms, `Supplier's Sign.`, and `Auth.Sign.`.
+- **Delivery Challans** (`DC` prefix) can be created standalone or directly from any **Tax Invoice**, **Proforma Invoice (PI)**, or **Purchase Order (PO)** via **Make Challan** on the Sales list or **Make Delivery Challan** on the document page (or the *Against Invoice / PI / PO* picker on the Delivery Challan form):
+  - **Partial / Editable Delivery (No Rates):** all source items load with include checkboxes, editable descriptions/quantities/HSN/unit, and previous-challan tracking (`Remaining`), so delivering 2 out of 5 items works cleanly before saving without modifying the source bill. Delivery Challans carry **no rates, discounts, taxes, or amounts**.
+  - **Stock & Payments:** standalone Delivery Challans and challans made from a Proforma Invoice deduct stock; challans made against a Tax Invoice (stock already deducted) or a Purchase Order (supplier order) do not deduct stock again. Delivery Challans carry no `Paid`/`Unpaid` payment status or payment entries.
 
 ### Deleting a document
 
@@ -468,12 +471,30 @@ The Daily Book (cash book), the expense manager, the manual cash vouchers and th
 
 ## 10. Changes
 
+### Version 1.0.9
+
+**Added**
+
+- **Make Delivery Challan from Tax Invoice, Proforma Invoice (PI), or Purchase Order (PO):** added **Make Challan** action buttons on `/sales`, **Make Delivery Challan** + a **Delivery Challans issued** summary table on `/sales/[id]`, and an **Against Invoice / PI / PO** selector on `/sales/create-invoice` (`?challanFrom=<id>`).
+- **Editable partial deliveries (`app/(app)/sales/create-invoice/page.jsx`):** loading a source document populates per-row **Include (`✓`)** checkboxes, *Select all / Uncheck all* buttons, editable item descriptions/quantities/HSN/unit, and FIFO **Remaining** quantity tracking across earlier challans so partial deliveries (e.g. 2 of 5 items) save cleanly without changing the source bill.
+- **Purchase Order Ship-To selector:** PO **Ship To (Project Address)** adds a **From customer list** selector (with `+ Add new customer…`), a **Company details** button, a **Clear** button, and manual entry.
+
+**Changed**
+
+- **Delivery Challans carry no rates, amounts, or payment status (`hasRates: false`, Migration 9):** `lib/utils.js`, `lib/sales.js`, `app/(app)/sales/**`, and `lib/pdf.js` enforce zero rates, discounts, taxes, and amounts on Delivery Challans; the PDF prints `Challan No.`, `Challan Dt.`, `Ref. Doc.` / `Ref. Dt.`, and `Total Quantity` with no `RATE`, `AMOUNT`, `ZERO ONLY`, bank details, or `Unpaid` status, and `POST /api/sales/[id]/payments` blocks payments on Delivery Challans.
+- **Quotations are customer-only:** removed the Suppliers dropdown and `+ Add new supplier…` option from Quotations (`app/(app)/sales/create-invoice/page.jsx`, `app/(app)/sales/[id]/page.jsx`, `lib/pdf.js`, `app/api/sales/route.js`, `app/api/sales/preview/route.js`).
+
+**Fixed**
+
+- **No fallback defaults when PO Ship-To is left empty:** removed company-default placeholders in `app/(app)/sales/create-invoice/page.jsx` and stopped falling back to `company.*` or `Unregistered` in `lib/pdf.js` and `app/(app)/sales/[id]/page.jsx` when PO Ship-To fields are empty.
+- **Delivery Challan stock-safety (`saleAffectsStock`, `skipStock`):** challans issued against a stock-adjusted `Tax Invoice` or supplier `Purchase Order` (`skipStock: true` verified server-side) never double-adjust inventory stock on create, edit, or delete, while standalone and `Proforma Invoice` challans adjust stock for dispatched lines (`scripts/test-sale-edit.mjs`).
+
 ### Version 1.0.8
 
 **Added**
 
 - **Suppliers directory (`suppliers` table, Migration 6):** add, edit, and delete standalone suppliers directly from *Purchases → + New supplier* or `Alt+C` (*Supplier* tab) without needing a purchase bill first. Existing suppliers from purchase bills are backfilled automatically, and new purchase bills / AI uploads sync into the directory. `PurchaseForm` adds a *Saved Supplier* selector. Routes: `GET/POST /api/suppliers`, `GET/PUT/DELETE /api/suppliers/[id]`.
-- **Suppliers on Quotations & Purchase Orders:** *Quotations* list both **Suppliers** and **Customers** (with a *Create Purchase Order* shortcut on supplier quotations). *Purchase Orders* (`sales.supplierId`, Migration 6) select a **Supplier (Receiver)** and provide a dedicated **Ship To (Project Address)** section (with *Fill Ship To from company address*).
+- **Suppliers on Purchase Orders (`sales.supplierId`, Migration 6):** *Purchase Orders* select a **Supplier (Receiver)** and provide a dedicated **Ship To (Project Address)** section.
 - **Product descriptions (`inventory.description`, Migration 8):** optional multi-line product description in Inventory, Quick Create (`Alt+C`), and CSV import (`description` column). Auto-fills when picking an inventory item on Invoices, Quotations, Proformas, POs, and Delivery Challans, can be written or edited manually per line, and prints bold item name + indented italic multi-line description on PDFs (`lib/pdf.js`).
 
 **Changed**

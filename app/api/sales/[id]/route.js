@@ -1,9 +1,9 @@
 import { fail, ok, readBody, withUser } from "@/lib/api";
 import { assertCompanyAccess, findById, findOne, findWhere, remove, update, transaction } from "@/lib/db";
 import { removeDocumentEntries } from "@/lib/accounting";
-import { getDocumentType } from "@/lib/utils";
+import { getDocumentType, parseInvoiceNotes } from "@/lib/utils";
 import { moveStock } from "@/lib/consumables";
-import { checkQuoteStatus, editSale } from "@/lib/sales";
+import { checkQuoteStatus, editSale, saleAffectsStock } from "@/lib/sales";
 
 async function loadSale(user, id) {
   const s = await findById("sales", id);
@@ -48,7 +48,9 @@ export async function DELETE(_req, { params }) {
     try {
       const sale = await loadSale(user, params.id);
       await transaction(async () => {
-        if (getDocumentType(sale.documentType).affectsStock) await moveStock(sale.companyId, sale.items, 1, user.id);
+        const docType = getDocumentType(sale.documentType);
+        const { metadata } = parseInvoiceNotes(sale.notes || "");
+        if (saleAffectsStock(docType, metadata)) await moveStock(sale.companyId, sale.items, 1, user.id);
         // An invoice made from a quotation: the quotation is open again, not pointing at a deleted invoice.
         const quote = await findOne("sales", { companyId: sale.companyId, convertedToId: sale.id });
         if (quote) await update("sales", quote.id, { status: "Accepted", convertedToId: null }, user.id);

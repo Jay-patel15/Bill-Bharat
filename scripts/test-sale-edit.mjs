@@ -11,8 +11,8 @@ process.env.BILLBHARAT_DATA_DIR = dir;
 const { insert, findById, findWhere, query } = await import("../lib/db.js");
 const { recordSaleAccounting, addPayment } = await import("../lib/accounting.js");
 const { checkConsumables, moveStock } = await import("../lib/consumables.js");
-const { priceSale, editSale } = await import("../lib/sales.js");
-const { getDocumentType } = await import("../lib/utils.js");
+const { priceSale, editSale, saleAffectsStock } = await import("../lib/sales.js");
+const { getDocumentType, formatInvoiceNotes } = await import("../lib/utils.js");
 
 const user = await insert("users", { id: "u-edit", email: "edit@test.local", role: "user" });
 // A GSTIN is set: without one the company bills with no GST, and these checks expect 18%.
@@ -86,11 +86,29 @@ await assert.rejects(
 );
 assert.equal(await stock(cable.id), 19);
 
-// 5. Delivery Challan edit moves stock and posts no ledger lines.
+// 5. Delivery Challan edit moves stock, carries no rates, and posts no ledger lines.
 const dc2 = await editSale(user, dc, { items: [cableLine(10)], notes: "" });
 assert.equal(await stock(cable.id), 12);
 assert.equal((await ledgerBalance(dc.id)).debit, 0);
-assert.equal(dc2.total, 1000);
+assert.equal(dc2.total, 0);
+assert.equal(dc2.items[0].sellingPrice, 0);
+
+// 6. Delivery Challan linked to an already stock-adjusted Tax Invoice / PO does not double-adjust stock.
+const dcType = getDocumentType("Delivery Challan");
+assert.equal(saleAffectsStock(dcType, {}), true);
+assert.equal(saleAffectsStock(dcType, { skipStock: true }), false);
+const linkedDc = await insert("sales", {
+  companyId: company.id, customerId: customer.id, documentType: "Delivery Challan",
+  invoiceNumber: "DC/2", invoiceDate: "2026-04-02", items: [cableLine(2)],
+  subtotal: 0, discount: 0, cgst: 0, sgst: 0, igst: 0, total: 0, amountPaid: 0, status: "",
+  notes: formatInvoiceNotes("", { sourceSaleId: ti.id, sourceDocType: "Tax Invoice", sourceDocNumber: "TI/1", skipStock: true })
+});
+const linkedDcEdited = await editSale(user, linkedDc, {
+  items: [cableLine(5)],
+  notes: formatInvoiceNotes("", { sourceSaleId: ti.id, sourceDocType: "Tax Invoice", sourceDocNumber: "TI/1", skipStock: true })
+});
+assert.equal(await stock(cable.id), 12);
+assert.equal(linkedDcEdited.total, 0);
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("sale edit: all checks passed");

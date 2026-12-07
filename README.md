@@ -12,7 +12,7 @@ Full guide (using the app, settings, data, how it works, troubleshooting): **[DO
 
 | | |
 |---|---|
-| **GST invoices** | Tax Invoice, Proforma, Quotation (for customers or suppliers), Purchase Order (to suppliers with project delivery address and no rates/amounts), Delivery Challan. CGST+SGST or IGST chosen by state, line and bill discounts, rounded total, amount in words. |
+| **GST invoices** | Tax Invoice, Proforma, Quotation, Purchase Order (to suppliers with optional customer/company/manual Ship-To address and no rates/amounts), Delivery Challan (standalone or partial delivery from Tax Invoice, PI, or PO). CGST+SGST or IGST chosen by state, line and bill discounts, rounded total, amount in words. |
 | **Industrial invoice print** | The standard bordered A4 GST bill: logo, company name and tagline, GSTIN/PAN/state, Rule 46 notice, Original/Duplicate/Triplicate, challan/order/LR/transporter/e-way/payment details, buyer and consignee, ruled item grid with bold item names and indented italic product descriptions, taxes, bank details, declaration, numbered terms, signatures. Long bills continue onto page 2 by themselves. |
 | **Invoice template editor** | Turn any part of the invoice on or off and rename it, with a live A4 preview. Set your own invoice number format (e.g. `INV/{FY}/{###}`). |
 | **Company settings** | Edit company name, GSTIN, PAN, address, contacts, logo, bank details and terms & conditions from Settings. |

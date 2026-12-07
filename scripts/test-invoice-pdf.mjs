@@ -67,4 +67,19 @@ assert.ok(!po.includes("ZERO ONLY"), "PO has no rupee amount in words");
 assert.ok(!po.includes("RATE"), "PO has no RATE column");
 assert.ok(!po.includes("AMOUNT"), "PO has no AMOUNT column");
 
+// Purchase Order with empty Ship To: must not fall back to default company details or print Unregistered in Ship To.
+const poBlankShipTo = render("PURCHASE ORDER", { consigneeSameAsBuyer: false });
+assert.ok(poBlankShipTo.includes("Ship To \\(Project Address\\)"), "PO with empty Ship To still renders heading");
+assert.ok(!poBlankShipTo.includes("27ABCDE1234F1Z5"), "PO with empty Ship To does not fall back to company GSTIN");
+assert.ok(!poBlankShipTo.includes("Unregistered"), "PO with empty Ship To does not print Unregistered");
+
+// Delivery Challan from Invoice / PO prints Challan No., source reference document, and no rates/amounts.
+const dcFromInv = render("DELIVERY CHALLAN", { sourceDocNumber: "INV/26-27/0007", sourceDocDate: "2026-12-07" });
+assert.ok(dcFromInv.includes("Challan No."), "DC prints Challan No.");
+assert.ok(dcFromInv.includes("INV/26-27/0007"), "DC prints referenced Invoice / PI / PO number");
+assert.ok(dcFromInv.includes("Total Quantity"), "DC prints Total Quantity");
+assert.ok(!dcFromInv.includes("RATE"), "DC has no RATE column");
+assert.ok(!dcFromInv.includes("AMOUNT"), "DC has no AMOUNT column");
+assert.ok(!dcFromInv.includes("ZERO ONLY"), "DC has no rupee amount in words");
+
 console.log("invoice pdf: all checks passed");

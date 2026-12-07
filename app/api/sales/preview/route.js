@@ -26,6 +26,9 @@ export async function POST(req) {
       });
 
       const docType = getDocumentType(data.documentType || "Tax Invoice");
+      if (docType.value !== "Purchase Order" && docType.value !== "Delivery Challan" && kind !== "customer") {
+        return fail(`A ${docType.value} requires a customer`, 400);
+      }
       const computed = priceSale({ company, party, docType, items: data.items, discount: data.discount || 0 });
       const { notes: plain, metadata } = parseInvoiceNotes(data.notes || "");
       let template = null;

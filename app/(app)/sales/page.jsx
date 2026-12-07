@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, FileDown, ChevronDown } from "lucide-react";
+import { Plus, FileDown, ChevronDown, Truck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { Table, TD, TH, THead, TR } from "@/components/ui/table";
 import { VirtualTBody } from "@/components/ui/virtual-tbody";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { api, useCompany } from "@/components/company-context";
-import { formatINR, formatDate, DOCUMENT_TYPES } from "@/lib/utils";
+import { formatINR, formatDate, DOCUMENT_TYPES, parseInvoiceNotes } from "@/lib/utils";
 import { NoCompanySelected } from "@/components/empty-state";
 import { PdfPreview } from "@/components/pdf-preview";
 
@@ -91,22 +91,47 @@ export default function SalesPage() {
               <VirtualTBody items={filtered} colSpan={8}>
                 {(s) => {
                   const tax = Number(s.cgst || 0) + Number(s.sgst || 0) + Number(s.igst || 0);
-                  const noRates = s.documentType === "Purchase Order";
+                  const noRates = s.documentType === "Purchase Order" || s.documentType === "Delivery Challan";
+                  const noStatus = s.documentType === "Purchase Order" || s.documentType === "Delivery Challan";
+                  const canChallan = !s.documentType || s.documentType === "Tax Invoice" || s.documentType === "Proforma Invoice" || s.documentType === "Purchase Order";
+                  const meta = s.documentType === "Delivery Challan" ? parseInvoiceNotes(s.notes || "").metadata : null;
                   return (
                     <TR key={s.id} className="cursor-pointer hover:bg-muted/50 transition-colors">
-                      <TD className="font-medium" onClick={() => router.push(`/sales/${s.id}`)}>{s.invoiceNumber}</TD>
+                      <TD className="font-medium" onClick={() => router.push(`/sales/${s.id}`)}>
+                        <div>{s.invoiceNumber}</div>
+                        {meta?.sourceDocNumber ? (
+                          <div className="text-[11px] text-muted-foreground font-normal">vs {meta.sourceDocNumber}</div>
+                        ) : null}
+                      </TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}><Badge variant="outline">{s.documentType || "Tax Invoice"}</Badge></TD>
                       <TD onClick={() => router.push(`/sales/${s.id}`)}>{formatDate(s.invoiceDate)}</TD>
                       <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(s.subtotal)}</TD>
                       <TD className="hidden md:table-cell text-right" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(tax)}</TD>
                       <TD className="text-right font-semibold" onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? "—" : formatINR(s.total)}</TD>
-                      <TD onClick={() => router.push(`/sales/${s.id}`)}>{noRates ? <span className="text-muted-foreground">—</span> : <StatusBadge status={s.status} />}</TD>
+                      <TD onClick={() => router.push(`/sales/${s.id}`)}>{noStatus ? <span className="text-muted-foreground">—</span> : <StatusBadge status={s.status} />}</TD>
                       <TD className="text-right">
-                        <Button size="sm" variant="outline" className="gap-1.5 px-4" title="Print preview; save the PDF where you choose"
-                          onClick={(e) => { e.stopPropagation(); setPreview({ src: `/api/sales/${s.id}/pdf`, name: `${s.invoiceNumber || "invoice"}.pdf` }); }}>
-                          <FileDown className="h-3.5 w-3.5" />
-                          <span>Print / Save PDF</span>
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          {canChallan && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1 px-2.5"
+                              title="Make Delivery Challan from this document"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                router.push(`/sales/create-invoice?type=${encodeURIComponent("Delivery Challan")}&challanFrom=${s.id}`);
+                              }}
+                            >
+                              <Truck className="h-3.5 w-3.5" />
+                              <span>Make Challan</span>
+                            </Button>
+                          )}
+                          <Button size="sm" variant="outline" className="gap-1.5 px-3" title="Print preview; save the PDF where you choose"
+                            onClick={(e) => { e.stopPropagation(); setPreview({ src: `/api/sales/${s.id}/pdf`, name: `${s.invoiceNumber || "invoice"}.pdf` }); }}>
+                            <FileDown className="h-3.5 w-3.5" />
+                            <span>Print / Save PDF</span>
+                          </Button>
+                        </div>
                       </TD>
                     </TR>
                   );

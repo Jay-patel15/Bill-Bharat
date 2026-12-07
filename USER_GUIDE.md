@@ -37,8 +37,9 @@ BillBharat is a billing app for your business. It makes GST invoices, keeps your
 
 1. Press **F8** (or open **Sales → New**).
 2. Pick the type: Tax Invoice, Quotation, Proforma, Purchase Order or Delivery Challan.
-3. Pick the party (customer, supplier on Purchase Orders, or either on Quotations), add items (product descriptions auto-fill from Inventory and can be edited manually), and check the summary.
-4. For a **Purchase Order**, pick the **Supplier (Receiver)** and enter the **Ship To (Project Address)**; POs carry no rates, taxes or `Paid`/`Unpaid` status.
+3. Pick the party (a customer, or a supplier on Purchase Orders), add items (product descriptions auto-fill from Inventory and can be edited manually), and check the summary.
+4. For a **Purchase Order**, pick the **Supplier (Receiver)** and optionally fill **Ship To (Project Address)** from a saved customer, the **Company details** button, or manual entry (leave empty to omit); POs carry no rates, taxes or `Paid`/`Unpaid` status.
+5. **Make a Delivery Challan from an Invoice, PI, or PO:** click **Make Challan** on the Sales list (or **Make Delivery Challan** on the document page). Delivery Challans carry no rates, amounts or `Paid`/`Unpaid` status — uncheck any items not in this delivery or change quantities for partial deliveries before saving.
 5. Press **Save**. The document number is filled in for you.
 
 Saving a sale takes stock out. Deleting the sale puts it back.
