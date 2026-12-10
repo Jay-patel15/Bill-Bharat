@@ -110,5 +110,27 @@ const linkedDcEdited = await editSale(user, linkedDc, {
 assert.equal(await stock(cable.id), 12);
 assert.equal(linkedDcEdited.total, 0);
 
+// 7. Purchase Order edit preserves supplierId, keeps zero rates/totals, and allows assigning a supplier if missing.
+const sup = await insert("suppliers", { companyId: company.id, name: "Vendor A", stateCode: "27" });
+const po = await insert("sales", {
+  companyId: company.id, supplierId: sup.id, documentType: "Purchase Order",
+  invoiceNumber: "PO/1", invoiceDate: "2026-04-02", items: [{ inventoryId: cable.id, name: "6 sq mm wire", unit: "MTR", quantity: 4, sellingPrice: 0, gstRate: 0 }],
+  subtotal: 0, discount: 0, cgst: 0, sgst: 0, igst: 0, total: 0, amountPaid: 0, status: "", notes: ""
+});
+const poEdited = await editSale(user, po, { items: [cableLine(7)], notes: "Urgent" });
+assert.equal(poEdited.supplierId, sup.id);
+assert.equal(poEdited.total, 0);
+assert.equal(poEdited.items[0].sellingPrice, 0);
+assert.equal(await stock(cable.id), 12);
+
+const orphanPo = await insert("sales", {
+  companyId: company.id, supplierId: null, customerId: null, documentType: "Purchase Order",
+  invoiceNumber: "PO/2", invoiceDate: "2026-04-02", items: [{ inventoryId: cable.id, name: "6 sq mm wire", unit: "MTR", quantity: 2, sellingPrice: 0, gstRate: 0 }],
+  subtotal: 0, discount: 0, cgst: 0, sgst: 0, igst: 0, total: 0, amountPaid: 0, status: "", notes: ""
+});
+const fixedPo = await editSale(user, orphanPo, { supplierId: sup.id, items: [cableLine(5)], notes: "" });
+assert.equal(fixedPo.supplierId, sup.id);
+assert.equal(fixedPo.total, 0);
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("sale edit: all checks passed");

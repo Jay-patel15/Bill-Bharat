@@ -471,6 +471,14 @@ The Daily Book (cash book), the expense manager, the manual cash vouchers and th
 
 ## 10. Changes
 
+### Version 1.0.10
+
+**Fixed**
+
+- **Purchase Order edit supplier auto-display & save (`Migration 10`, `lib/sales.js`, `app/(app)/sales/create-invoice/page.jsx`):**
+  - Added **Migration 10** in `lib/db/schema.js` to migrate any legacy `Purchase Order` rows that had `customerId` and `supplierId IS NULL` into `suppliers` + `sales.supplierId`.
+  - On `/sales/create-invoice?edit=<id>`, the form now waits for the document to load (`loadingEdit`) so Tax Invoice rate/amount fields never flash briefly on a PO, fetches a fallback supplier record directly so the **Supplier (Receiver)** selector and details card always show the supplier name immediately, unlocks the dropdown when an orphaned PO has no supplier, and allows `editSale()` in `lib/sales.js` to persist an assigned `supplierId` when saving.
+
 ### Version 1.0.9
 
 **Added**

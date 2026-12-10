@@ -79,6 +79,9 @@ export default function CreateInvoicePage() {
   const [allSales, setAllSales] = useState([]);
   const [customerId, setCustomerId] = useState(search.get("customer") || "");
   const [supplierId, setSupplierId] = useState(search.get("supplier") || "");
+  const [fallbackSupplier, setFallbackSupplier] = useState(null);
+  const [supplierLocked, setSupplierLocked] = useState(true);
+  const [loadingEdit, setLoadingEdit] = useState(Boolean(editId));
   const [shipToCustomerId, setShipToCustomerId] = useState("");
   const [sourceSaleId, setSourceSaleId] = useState(challanFrom || "");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -111,17 +114,55 @@ export default function CreateInvoicePage() {
     api("/api/settings/invoice-template").then((r) => setNumberFormat(r.template.text.numberFormat)).catch(() => {});
   }, [active?.id]);
 
+  // Keep a direct fallback supplier record whenever supplierId is set (e.g. ?supplier=<id> or ?edit=<id> before the list finishes loading).
+  useEffect(() => {
+    if (!active?.id || !supplierId) return;
+    if (suppliers.some((x) => x.id === supplierId) || fallbackSupplier?.id === supplierId) return;
+    api(`/api/suppliers/${supplierId}`).then(setFallbackSupplier).catch(() => {});
+  }, [active?.id, supplierId, suppliers, fallbackSupplier?.id]);
+
   // Edit mode: fill the form from the saved document. Its notes hold the transport details as metadata.
   useEffect(() => {
     if (!editId || !active?.id) return;
-    api(`/api/sales/${editId}`).then((s) => {
+    let alive = true;
+    setLoadingEdit(true);
+    api(`/api/sales/${editId}`).then(async (s) => {
+      if (!alive) return;
       if (getDocumentType(s.documentType).affectsOutstanding && Number(s.amountPaid) > 0) {
         throw new Error("This invoice has payments. Only unpaid invoices can be edited");
       }
       const { notes: plain, metadata } = parseInvoiceNotes(s.notes || "");
-      setDocType(s.documentType || "Tax Invoice");
-      setCustomerId(s.customerId || "");
-      setSupplierId(s.supplierId || "");
+      const docTypeVal = s.documentType || "Tax Invoice";
+      let resolvedSupplierId = s.supplierId || "";
+      let resolvedCustomerId = s.customerId || "";
+      let lockSupplier = Boolean(resolvedSupplierId);
+
+      if (resolvedSupplierId) {
+        api(`/api/suppliers/${resolvedSupplierId}`).then((sup) => { if (alive && sup) setFallbackSupplier(sup); }).catch(() => {});
+      } else if (docTypeVal === "Purchase Order" && resolvedCustomerId) {
+        // Legacy PO created against a customer: auto-match a supplier with the same name or allow picking one.
+        try {
+          const [cust, supList] = await Promise.all([
+            api(`/api/customers/${resolvedCustomerId}`).catch(() => null),
+            api("/api/suppliers").catch(() => [])
+          ]);
+          if (cust) {
+            const match = (supList || []).find((x) => String(x.name || "").trim().toLowerCase() === String(cust.name || "").trim().toLowerCase());
+            if (match) {
+              resolvedSupplierId = match.id;
+              resolvedCustomerId = "";
+              setFallbackSupplier(match);
+              lockSupplier = false;
+            }
+          }
+        } catch {}
+      }
+
+      if (!alive) return;
+      setDocType(docTypeVal);
+      setCustomerId(resolvedCustomerId);
+      setSupplierId(resolvedSupplierId);
+      setSupplierLocked(docTypeVal === "Purchase Order" ? lockSupplier : true);
       setShipToCustomerId("");
       setNumberDirty(true);
       setInvoiceNumber(s.invoiceNumber || "");
@@ -132,10 +173,14 @@ export default function CreateInvoicePage() {
       setNotes(plain);
       setTransport({ ...blankTransport, ...metadata });
       setSourceSaleId(metadata?.sourceSaleId || "");
+      setLoadingEdit(false);
     }).catch((e) => {
+      if (!alive) return;
+      setLoadingEdit(false);
       toast({ type: "error", title: "Could not open invoice", message: e.message });
       navReplace(router, "/sales");
     });
+    return () => { alive = false; };
   }, [editId, active?.id]);
 
   /** Loads an Invoice, Proforma Invoice, or Purchase Order into an editable partial Delivery Challan. */
@@ -294,7 +339,7 @@ export default function CreateInvoicePage() {
   // allSales is newest first, so the first match is the last number issued for this document type.
   const previousNumber = allSales.find((s) => (s.documentType || "Tax Invoice") === docType)?.invoiceNumber || "";
   const customer = customers.find((c) => c.id === customerId);
-  const supplier = suppliers.find((s) => s.id === supplierId);
+  const supplier = suppliers.find((s) => s.id === supplierId) || (fallbackSupplier?.id === supplierId ? fallbackSupplier : null);
   const party = isSupplierParty ? supplier : customer;
   const supplierStateCode = active?.stateCode || gstStateFromGstin(active?.gstNumber || "");
   const recipientStateCode = party?.stateCode || gstStateFromGstin(party?.gstNumber || "") || supplierStateCode;
@@ -532,7 +577,14 @@ export default function CreateInvoicePage() {
         ...(noRates ? { sellingPrice: 0, gstRate: 0, discount: 0 } : {}),
         consumablesUsed: docType === "Tax Invoice" ? it.consumablesUsed || [] : []
       }));
-      const common = { invoiceDate, dueDate, items: lines, discount: noRates ? 0 : (Number(discount) || 0), notes: formatInvoiceNotes(notes, effectiveTransport()) };
+      const common = {
+        invoiceDate,
+        dueDate,
+        items: lines,
+        discount: noRates ? 0 : (Number(discount) || 0),
+        notes: formatInvoiceNotes(notes, effectiveTransport()),
+        ...(editId && isSupplierParty && !supplierLocked && supplierId ? { supplierId } : {})
+      };
       const saved = editId
         ? await api(`/api/sales/${editId}`, { method: "PUT", body: JSON.stringify(common) })
         : await api("/api/sales", {
@@ -554,6 +606,7 @@ export default function CreateInvoicePage() {
   }
 
   if (!active) return <NoCompanySelected />;
+  if (loadingEdit) return <div className="text-sm text-muted-foreground">Loading document…</div>;
 
   const showRates = !noRates && dt.taxable;
   const itemCols = isPO
@@ -618,7 +671,7 @@ export default function CreateInvoicePage() {
               <Field label="Supplier (Receiver) *">
                 <div className="space-y-1">
                   <Select
-                    disabled={!!editId}
+                    disabled={Boolean(editId && supplierLocked)}
                     value={supplierId}
                     onChange={(e) => {
                       if (e.target.value === NEW_SUPPLIER) {
@@ -631,6 +684,9 @@ export default function CreateInvoicePage() {
                   >
                     <option value="">Select supplier…</option>
                     <option value={NEW_SUPPLIER}>+ Add new supplier…</option>
+                    {supplierId && fallbackSupplier?.id === supplierId && !suppliers.some((x) => x.id === supplierId) && (
+                      <option value={fallbackSupplier.id}>{fallbackSupplier.name}{fallbackSupplier.gstNumber ? ` · ${fallbackSupplier.gstNumber}` : ""}</option>
+                    )}
                     {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.gstNumber ? ` · ${s.gstNumber}` : ""}</option>)}
                   </Select>
                   {isDC && !editId && (
