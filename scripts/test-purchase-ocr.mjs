@@ -1,7 +1,7 @@
 // Self-check for AI purchase invoice math, Disc% vs flat Disc, and GST slab reconciliation.
 // Run: node scripts/test-purchase-ocr.mjs
 import assert from "node:assert/strict";
-import { patchItemForAmount, reconcileExtractedPurchase } from "../lib/purchase-ocr.js";
+import { calcExtractionConfidence, patchItemForAmount, reconcileExtractedPurchase } from "../lib/purchase-ocr.js";
 import { computeInvoice } from "../lib/gst.js";
 
 // 1. User's 6-line invoice with DISC% 59.00, SGST @ 9% + CGST @ 9%, Round Off 0.18 -> Total 59,107.00.
@@ -150,5 +150,32 @@ assert.equal(
   }).items[0].taxable,
   20677.10
 );
+
+// 7. Summary GST with summaryGstRate: 0 must NOT erase real CGST/SGST tax, and Transport/Freight stays in extraCharges:
+const freightBill = reconcileExtractedPurchase({
+  supplierName: "Transport Vendor",
+  supplierGst: "27AAAAA0000A1Z5",
+  billNumber: "B-101",
+  billDate: "2026-12-15",
+  hasPerItemGst: false,
+  summaryGstRate: 0,
+  subtotal: 733299.71,
+  cgst: 65996.97,
+  sgst: 65996.97,
+  total: 867677,
+  items: [
+    { name: "Main Equipment", quantity: 1, purchasePrice: 733299.71, lineAmount: 733299.71, gstRate: null },
+    { name: "Transport Charges", quantity: 1, purchasePrice: 2383, lineAmount: 2383, gstRate: null }
+  ]
+});
+assert.equal(freightBill.billGstRate, 18);
+assert.equal(freightBill.extraCharges, 2383);
+assert.equal(freightBill.extraChargesTaxable, false);
+assert.equal(freightBill.items.length, 1);
+
+// 8. Confidence drops below 100% when computed grand total does not match printedTotal:
+assert.ok(calcExtractionConfidence(freightBill, 865294) < 75);
+assert.ok(calcExtractionConfidence(freightBill, 735681) <= 60);
+assert.equal(calcExtractionConfidence(freightBill, 867677), 100);
 
 console.log("purchase ocr: all checks passed");

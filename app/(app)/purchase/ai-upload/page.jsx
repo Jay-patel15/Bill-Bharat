@@ -11,7 +11,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { api, useCompany } from "@/components/company-context";
 import { useToast } from "@/components/ui/toast";
 import { computeInvoice, gstStateFromGstin, GST_SLABS, isGstCompany } from "@/lib/gst";
-import { patchItemForAmount } from "@/lib/purchase-ocr";
+import { calcExtractionConfidence, patchItemForAmount } from "@/lib/purchase-ocr";
 import { formatINR, localDate } from "@/lib/utils";
 import { NoCompanySelected } from "@/components/empty-state";
 import { navReplace } from "@/components/back-handler";
@@ -45,7 +45,6 @@ export default function AiUploadPage() {
   const [previewUrl, setPreviewUrl] = useState("");
   const [parsing, setParsing] = useState(false);
   const [parsed, setParsed] = useState(null);
-  const [confidence, setConfidence] = useState(0);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savingFinal, setSavingFinal] = useState(false);
 
@@ -72,28 +71,6 @@ export default function AiUploadPage() {
     }
   }, [active?.id]);
 
-
-  function calcConfidence(data) {
-    let score = 0;
-    if (data.supplierName) score += 25;
-    if (data.billNumber) score += 15;
-    if (data.billDate) score += 10;
-    if (data.supplierGst) score += 10;
-    if (data.items?.length) score += 20;
-    if (data.items?.length) {
-      const filled = data.items.reduce((acc, it) => {
-        let hits = 0;
-        if (it.name) hits++;
-        if (Number(it.quantity) > 0) hits++;
-        if (Number(it.purchasePrice) > 0) hits++;
-        if (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== "") hits++;
-        return acc + hits;
-      }, 0);
-      const max = data.items.length * 4;
-      score += Math.round((filled / max) * 20);
-    }
-    return Math.min(100, score);
-  }
 
   async function parsePdf() {
     if (!file) return;
@@ -122,6 +99,8 @@ export default function AiUploadPage() {
         gstMode: d.gstMode === "item" ? "item" : "bill",
         billGstRate: d.billGstRate !== undefined && d.billGstRate !== null ? Number(d.billGstRate) : 0,
         invoiceDiscount: Number(d.invoiceDiscount) || 0,
+        extraCharges: Number(d.extraCharges) || 0,
+        extraChargesTaxable: Boolean(d.extraChargesTaxable),
         roundToRupee,
         printedTotal,
         printedSubtotal: Number(d.printedSubtotal) || 0,
@@ -149,7 +128,6 @@ export default function AiUploadPage() {
         notes: ""
       };
       setParsed(normalized);
-      setConfidence(calcConfidence(normalized));
     } catch (e) {
       toast({ type: "error", title: "Parsing failed", message: e.message });
     } finally { setParsing(false); }
@@ -160,18 +138,56 @@ export default function AiUploadPage() {
     if (!parsed) return null;
     const isBillGst = parsed.gstMode === "bill";
     const billRate = Number(parsed.billGstRate) || 0;
-    return computeInvoice({
-      items: (parsed.items || []).map((i) => ({
-        ...i,
-        sellingPrice: Number(i.purchasePrice) || 0,
-        gstRate: !gstOn ? 0 : (isBillGst ? billRate : i.gstRate)
-      })),
+    const baseItems = (parsed.items || []).map((i) => ({
+      ...i,
+      sellingPrice: Number(i.purchasePrice) || 0,
+      gstRate: !gstOn ? 0 : (isBillGst ? billRate : i.gstRate)
+    }));
+    const extra = Math.max(0, Number(parsed.extraCharges) || 0);
+    const extraTaxable = Boolean(parsed.extraChargesTaxable);
+    const extraGstRate = !gstOn || !extraTaxable
+      ? 0
+      : (isBillGst ? billRate : (billRate || Number(parsed.items?.find((x) => Number(x.gstRate) > 0)?.gstRate) || 0));
+
+    const invItems = (extra > 0 && extraTaxable)
+      ? [...baseItems, { name: "Transport / Freight Charges", quantity: 1, sellingPrice: extra, gstRate: extraGstRate, discount: 0 }]
+      : baseItems;
+
+    const rawComputed = computeInvoice({
+      items: invItems,
       supplierStateCode: gstStateFromGstin(parsed.supplierGst),
       recipientStateCode: active?.stateCode || gstStateFromGstin(active?.gstNumber),
       invoiceDiscount: Number(parsed.invoiceDiscount) || 0,
-      roundToRupee: Boolean(parsed.roundToRupee)
+      roundToRupee: extra > 0 && !extraTaxable ? false : Boolean(parsed.roundToRupee)
     });
+
+    if (extra > 0 && !extraTaxable) {
+      const subtotalWithExtra = round2(rawComputed.subtotal + extra);
+      const grandBeforeRound = round2(rawComputed.grandTotal + extra);
+      const grandTotal = parsed.roundToRupee ? Math.round(grandBeforeRound) : grandBeforeRound;
+      return {
+        ...rawComputed,
+        items: rawComputed.items,
+        itemsSubtotal: rawComputed.subtotal,
+        subtotal: subtotalWithExtra,
+        roundOff: round2(grandTotal - grandBeforeRound),
+        grandTotal,
+        extraGstRate: 0
+      };
+    }
+
+    return {
+      ...rawComputed,
+      items: rawComputed.items.slice(0, baseItems.length),
+      itemsSubtotal: extra > 0 && extraTaxable ? round2(rawComputed.subtotal - extra) : rawComputed.subtotal,
+      extraGstRate
+    };
   }, [parsed, active?.stateCode, active?.gstNumber, gstOn]);
+
+  const confidence = useMemo(
+    () => calcExtractionConfidence(parsed, computed?.grandTotal),
+    [parsed, computed?.grandTotal]
+  );
 
   if (!active) return <NoCompanySelected />;
 
@@ -211,6 +227,9 @@ export default function AiUploadPage() {
           billDate: parsed.billDate,
           items: itemsToSave,
           discount: Number(parsed.invoiceDiscount) || 0,
+          extraCharges: Number(parsed.extraCharges) || 0,
+          extraChargesTaxable: Boolean(parsed.extraChargesTaxable),
+          extraChargesGstRate: computed?.extraGstRate || 0,
           roundToRupee: Boolean(parsed.roundToRupee),
           amountPaid: 0,
           notes: parsed.notes || "",
@@ -229,7 +248,7 @@ export default function AiUploadPage() {
     }
   }
 
-  function reset() { setParsed(null); setFile(null); setConfidence(0); }
+  function reset() { setParsed(null); setFile(null); }
 
   // ──────────────── Initial upload screen ────────────────
   if (!parsed) {
@@ -316,7 +335,7 @@ export default function AiUploadPage() {
               <h2 className="font-semibold">AI Extraction Result</h2>
               <div className={`mt-1 text-xs flex items-center gap-1.5 ${high ? "text-emerald-600" : med ? "text-amber-600" : "text-rose-600"}`}>
                 {high ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
-                {high ? "High" : med ? "Medium" : "Low"} Confidence Match {confidence}%
+                {high ? "High Confidence Match" : med ? "Medium Confidence — Review Total" : "Low Confidence — Review Bill"} {confidence}%
               </div>
             </div>
             <Button size="sm" variant="ghost" onClick={parsePdf} disabled={parsing} title="Re-extract">
@@ -423,19 +442,49 @@ export default function AiUploadPage() {
             </div>
 
             {/* Totals */}
+            {!gstOn && (Number(parsed.printedTax) > 0 || Number(parsed.billGstRate) > 0) && (
+              <div className="bg-amber-50 text-amber-800 p-3 rounded-md border border-amber-200 text-xs flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                <div>
+                  <b>GST is set to 0%</b> because active company <b>{active.name}</b> has no GSTIN in Settings → Company details (supplier bill shows {formatINR(parsed.printedTax)} tax). Add your company GSTIN in Settings if this is a GST-registered company.
+                </div>
+              </div>
+            )}
             <div className="rounded-md border bg-muted/30 p-3 space-y-1.5 text-sm">
               <div className="flex items-center justify-between gap-2 pb-1">
                 <label className="text-xs text-muted-foreground whitespace-nowrap">Bill-level Discount (₹)</label>
                 <Input
                   type="number"
                   min={0}
-                  step="0.01"
+                  step="any"
                   className="h-8 w-32 text-right"
                   value={parsed.invoiceDiscount ?? 0}
                   onChange={(e) => setParsed({ ...parsed, invoiceDiscount: Number(e.target.value) })}
                 />
               </div>
-              <Row label="Subtotal" value={formatINR(computed?.subtotal || 0)} />
+              <Row label="Items Subtotal" value={formatINR(computed?.itemsSubtotal ?? computed?.subtotal ?? 0)} />
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-muted-foreground whitespace-nowrap">Transport / Freight Charges (₹)</label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="h-8 w-32 text-right"
+                  value={parsed.extraCharges ?? 0}
+                  onChange={(e) => setParsed({ ...parsed, extraCharges: Number(e.target.value) })}
+                />
+              </div>
+              {gstOn && Number(parsed.extraCharges) > 0 && (
+                <label className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-primary"
+                    checked={Boolean(parsed.extraChargesTaxable)}
+                    onChange={(e) => setParsed({ ...parsed, extraChargesTaxable: e.target.checked })}
+                  />
+                  Include transport/freight in GST
+                </label>
+              )}
               {gstOn && parsed.gstMode === "bill" && (
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs text-muted-foreground whitespace-nowrap">GST % (after subtotal)</label>
@@ -479,7 +528,7 @@ export default function AiUploadPage() {
                 ) : (
                   <div className="text-xs text-amber-700 flex items-center gap-1.5 pt-1">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    Printed bill total is {formatINR(parsed.printedTotal)} (difference {formatINR(Math.abs((computed?.grandTotal || 0) - parsed.printedTotal))}) — review Qty, Rate, Disc, or GST%.
+                    Printed bill total is {formatINR(parsed.printedTotal)} (difference {formatINR(Math.abs((computed?.grandTotal || 0) - parsed.printedTotal))}) — review Qty, Rate, Disc, Transport, or GST%.
                   </div>
                 )
               )}

@@ -36,16 +36,31 @@ export async function POST(req) {
 
       const recipientStateCode = company.stateCode || gstStateFromGstin(company.gstNumber);
       const supplierStateCode = gstStateFromGstin(data.supplierGst) || recipientStateCode;
+      const extraCharges = Number(data.extraCharges) || 0;
+      const extraChargesTaxable = Boolean(data.extraChargesTaxable);
+      const extraGstRate = isGstCompany(company) && extraChargesTaxable ? (Number(data.extraChargesGstRate) || 0) : 0;
+      const baseCalcItems = (data.items || []).map((i) => ({
+        ...i,
+        sellingPrice: Number(i.rate ?? i.purchasePrice ?? 0)
+      }));
+      const calcItems = (extraCharges > 0 && extraChargesTaxable)
+        ? [...baseCalcItems, { name: "Transport / Freight Charges", quantity: 1, sellingPrice: extraCharges, gstRate: extraGstRate, discount: 0 }]
+        : baseCalcItems;
+
       const computed = computeInvoice({
-        items: (data.items || []).map((i) => ({
-          ...i,
-          sellingPrice: Number(i.rate ?? i.purchasePrice ?? 0)
-        })),
+        items: calcItems,
         supplierStateCode,
         recipientStateCode,
         invoiceDiscount: data.discount || 0,
-        roundToRupee: Boolean(body.roundToRupee)
+        roundToRupee: (extraCharges > 0 && !extraChargesTaxable) ? false : Boolean(body.roundToRupee)
       });
+      const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+      const finalSubtotal = (extraCharges > 0 && !extraChargesTaxable)
+        ? r2(computed.subtotal + extraCharges)
+        : computed.subtotal;
+      const finalTotal = (extraCharges > 0 && !extraChargesTaxable)
+        ? (Boolean(body.roundToRupee) ? Math.round(computed.grandTotal + extraCharges) : r2(computed.grandTotal + extraCharges))
+        : computed.grandTotal;
       const paidNow = Number(data.amountPaid) || 0;
       const isDraft = data.status === "Draft";
 
@@ -87,11 +102,11 @@ export async function POST(req) {
             igst: computed.items[i]?.igst,
             total: computed.items[i]?.total
           })),
-          subtotal: computed.subtotal,
+          subtotal: finalSubtotal,
           cgst: computed.cgst,
           sgst: computed.sgst,
           igst: computed.igst,
-          total: computed.grandTotal,
+          total: finalTotal,
           amountPaid: 0,
           status: isDraft ? "Draft" : "Unpaid",
           notes: data.notes || "",
