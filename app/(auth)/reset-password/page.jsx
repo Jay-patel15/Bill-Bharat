@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, PasswordInput } from "@/components/ui/input";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -44,7 +44,7 @@ export default function ResetPasswordPage() {
             <Input required placeholder="XXXX-XXXX-XXXX-XXXX" className="font-mono uppercase" value={form.code} onChange={set("code")} />
           </Field>
           <Field label="New password">
-            <Input type="password" required minLength={6} value={form.password} onChange={set("password")} />
+            <PasswordInput required minLength={6} value={form.password} onChange={set("password")} />
           </Field>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
           <Button className="w-full" disabled={loading} type="submit">{loading ? "Saving…" : "Update password"}</Button>

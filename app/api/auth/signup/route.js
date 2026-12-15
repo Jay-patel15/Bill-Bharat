@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { fail, ok, readBody } from "@/lib/api";
-import { signSession, setSessionCookie, recoveryCode } from "@/lib/auth";
+import { getAuthSessionDays, signSession, setSessionCookie, recoveryCode } from "@/lib/auth";
 import { insert, query } from "@/lib/db";
 
 const Schema = z.object({
@@ -31,8 +31,9 @@ export async function POST(req) {
       role: "admin"
     });
 
-    const token = await signSession({ sub: user.id, email: user.email, name: user.name, role: user.role });
-    await setSessionCookie(token);
+    const days = await getAuthSessionDays();
+    const token = await signSession({ sub: user.id, email: user.email, name: user.name, role: user.role }, days);
+    await setSessionCookie(token, days);
     return ok({ id: user.id, email: user.email, name: user.name, recoveryCode: code });
   } catch (e) {
     console.error("Signup error:", e);

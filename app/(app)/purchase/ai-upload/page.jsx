@@ -11,14 +11,29 @@ import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { api, useCompany } from "@/components/company-context";
 import { useToast } from "@/components/ui/toast";
 import { computeInvoice, gstStateFromGstin, GST_SLABS, isGstCompany } from "@/lib/gst";
+import { patchItemForAmount } from "@/lib/purchase-ocr";
 import { formatINR, localDate } from "@/lib/utils";
 import { NoCompanySelected } from "@/components/empty-state";
 import { navReplace } from "@/components/back-handler";
 
 const blankItem = () => ({
   name: "", sku: "", hsnCode: "", quantity: 1, unit: "PCS",
-  purchasePrice: 0, gstRate: 18, discount: 0
+  purchasePrice: 0, gstRate: 0, discount: 0, discountMode: "flat", discountValue: 0
 });
+
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+function syncLineDiscount(item) {
+  const qty = Number(item.quantity) || 0;
+  const price = Number(item.purchasePrice) || 0;
+  const val = Number(item.discountValue) || 0;
+  if (item.discountMode === "percent") {
+    return { ...item, discount: Math.max(0, round2((qty * price * val) / 100)) };
+  }
+  return { ...item, discount: Math.max(0, val) };
+}
 
 export default function AiUploadPage() {
   const router = useRouter();
@@ -65,10 +80,16 @@ export default function AiUploadPage() {
     if (data.billDate) score += 10;
     if (data.supplierGst) score += 10;
     if (data.items?.length) score += 20;
-    const itemFields = ["name", "quantity", "purchasePrice", "gstRate"];
     if (data.items?.length) {
-      const filled = data.items.reduce((acc, it) => acc + itemFields.filter((f) => it[f] !== undefined && it[f] !== "" && it[f] !== 0).length, 0);
-      const max = data.items.length * itemFields.length;
+      const filled = data.items.reduce((acc, it) => {
+        let hits = 0;
+        if (it.name) hits++;
+        if (Number(it.quantity) > 0) hits++;
+        if (Number(it.purchasePrice) > 0) hits++;
+        if (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== "") hits++;
+        return acc + hits;
+      }, 0);
+      const max = data.items.length * 4;
       score += Math.round((filled / max) * 20);
     }
     return Math.min(100, score);
@@ -80,22 +101,38 @@ export default function AiUploadPage() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch("/api/ai/parse-pdf", { method: "POST", body: fd });
+      if (active?.id) fd.append("companyId", active.id);
+      const res = await fetch("/api/ai/parse-pdf", {
+        method: "POST",
+        headers: active?.id ? { "x-company-id": active.id } : undefined,
+        body: fd
+      });
       const json = await res.json();
       if (!json.ok) throw new Error(json.error);
-      
+
+      const d = json.data || {};
+      const printedTotal = Number(d.printedTotal) || 0;
+      const roundToRupee = Math.abs(Number(d.roundOff) || 0) > 0.001 || (printedTotal > 0 && Math.abs(Math.round(printedTotal) - printedTotal) < 0.01);
+
       const normalized = {
-        supplierName: json.data.supplierName || "",
-        supplierGst: json.data.supplierGst || "",
-        billNumber: json.data.billNumber || "",
-        billDate: json.data.billDate || localDate(),
-        items: (json.data.items || []).map((it) => {
+        supplierName: d.supplierName || "",
+        supplierGst: d.supplierGst || "",
+        billNumber: d.billNumber || "",
+        billDate: d.billDate || localDate(),
+        gstMode: d.gstMode === "item" ? "item" : "bill",
+        billGstRate: d.billGstRate !== undefined && d.billGstRate !== null ? Number(d.billGstRate) : 0,
+        invoiceDiscount: Number(d.invoiceDiscount) || 0,
+        roundToRupee,
+        printedTotal,
+        printedSubtotal: Number(d.printedSubtotal) || 0,
+        printedTax: Number(d.printedTax) || 0,
+        items: (d.items || []).map((it) => {
           const extractedName = it.name || "";
           // Check if we already have a mapping for this name
           const mapping = productMappings.find(m => m.realName?.toLowerCase() === extractedName.toLowerCase());
           const systemName = mapping?.systemName || extractedName;
 
-          return {
+          return syncLineDiscount({
             name: systemName,
             realName: extractedName, // Keep original extracted text
             sku: "",
@@ -103,9 +140,11 @@ export default function AiUploadPage() {
             quantity: Number(it.quantity) || 1,
             unit: it.unit || "PCS",
             purchasePrice: Number(it.purchasePrice) || 0,
-            gstRate: Number(it.gstRate) || 18,
-            discount: Number(it.discount) || 0
-          };
+            gstRate: it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== "" ? Number(it.gstRate) : 0,
+            discount: Number(it.discount) || 0,
+            discountMode: it.discountMode === "percent" ? "percent" : "flat",
+            discountValue: Number(it.discountValue ?? it.discount) || 0
+          });
         }),
         notes: ""
       };
@@ -119,17 +158,28 @@ export default function AiUploadPage() {
   // Compute totals live as the user edits
   const computed = useMemo(() => {
     if (!parsed) return null;
+    const isBillGst = parsed.gstMode === "bill";
+    const billRate = Number(parsed.billGstRate) || 0;
     return computeInvoice({
-      items: (parsed.items || []).map((i) => ({ ...i, sellingPrice: Number(i.purchasePrice) || 0, gstRate: gstOn ? i.gstRate : 0 })),
+      items: (parsed.items || []).map((i) => ({
+        ...i,
+        sellingPrice: Number(i.purchasePrice) || 0,
+        gstRate: !gstOn ? 0 : (isBillGst ? billRate : i.gstRate)
+      })),
       supplierStateCode: gstStateFromGstin(parsed.supplierGst),
-      recipientStateCode: active?.stateCode || gstStateFromGstin(active?.gstNumber)
+      recipientStateCode: active?.stateCode || gstStateFromGstin(active?.gstNumber),
+      invoiceDiscount: Number(parsed.invoiceDiscount) || 0,
+      roundToRupee: Boolean(parsed.roundToRupee)
     });
   }, [parsed, active?.stateCode, active?.gstNumber, gstOn]);
 
   if (!active) return <NoCompanySelected />;
 
   function setItem(i, patch) {
-    setParsed((p) => ({ ...p, items: p.items.map((it, idx) => idx === i ? { ...it, ...patch } : it) }));
+    setParsed((p) => ({
+      ...p,
+      items: p.items.map((it, idx) => (idx === i ? syncLineDiscount({ ...it, ...patch }) : it))
+    }));
   }
   function addItem() { setParsed((p) => ({ ...p, items: [...p.items, blankItem()] })); }
   function removeItem(i) { setParsed((p) => ({ ...p, items: p.items.filter((_, idx) => idx !== i) })); }
@@ -148,6 +198,10 @@ export default function AiUploadPage() {
     asDraft ? setSavingDraft(true) : setSavingFinal(true);
     try {
       const pdfUrl = await uploadOriginal();
+      const itemsToSave = (parsed.items || []).map((it) => ({
+        ...it,
+        gstRate: parsed.gstMode === "bill" ? (Number(parsed.billGstRate) || 0) : (Number(it.gstRate) || 0)
+      }));
       await api("/api/purchases", {
         method: "POST",
         body: JSON.stringify({
@@ -155,7 +209,9 @@ export default function AiUploadPage() {
           supplierGst: parsed.supplierGst,
           billNumber: parsed.billNumber,
           billDate: parsed.billDate,
-          items: parsed.items,
+          items: itemsToSave,
+          discount: Number(parsed.invoiceDiscount) || 0,
+          roundToRupee: Boolean(parsed.roundToRupee),
           amountPaid: 0,
           notes: parsed.notes || "",
           status: asDraft ? "Pending" : "Unpaid",
@@ -191,11 +247,11 @@ export default function AiUploadPage() {
         <Card className="max-w-2xl">
           <CardContent className="p-6 space-y-4">
             <label className="block border-2 border-dashed rounded-lg p-10 text-center cursor-pointer hover:bg-accent transition-colors">
-              <input type="file" accept="application/pdf" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+              <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
               <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
-              <div className="mt-3 font-medium">{file ? file.name : "Click to choose a PDF"}</div>
+              <div className="mt-3 font-medium">{file ? file.name : "Click to choose a PDF or photo"}</div>
               <div className="text-xs text-muted-foreground mt-1">
-                {file ? `${Math.round(file.size / 1024)} KB` : "Text-based PDFs up to 10 MB"}
+                {file ? `${Math.round(file.size / 1024)} KB` : "PDF, JPG, or PNG bills up to 10 MB"}
               </div>
             </label>
             <Button disabled={!file || parsing} onClick={parsePdf} className="w-full">
@@ -242,9 +298,11 @@ export default function AiUploadPage() {
             <span className="truncate flex-1">{file?.name}</span>
             <span className="text-muted-foreground">{Math.round((file?.size || 0) / 1024)} KB</span>
           </div>
-          <div className="bg-slate-200" style={{ height: 720 }}>
+          <div className="bg-slate-200 overflow-auto" style={{ height: 720 }}>
             {previewUrl ? (
-              <iframe src={previewUrl} className="w-full h-full" title="PDF preview" />
+              file?.type?.startsWith("image/")
+                ? <img src={previewUrl} alt="Bill preview" className="w-full h-auto object-contain" />
+                : <iframe src={previewUrl} className="w-full h-full" title="PDF preview" />
             ) : (
               <div className="h-full grid place-items-center text-sm text-muted-foreground">No preview available</div>
             )}
@@ -306,13 +364,41 @@ export default function AiUploadPage() {
 
             {/* Items list */}
             <div>
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                 <div className="text-[11px] font-semibold tracking-wide text-muted-foreground">
                   EXTRACTED ITEMS ({parsed.items.length})
                 </div>
-                <Button size="sm" variant="outline" onClick={addItem}>
-                  <Plus className="h-3.5 w-3.5" /> Add
-                </Button>
+                <div className="flex items-center gap-2">
+                  {gstOn && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (parsed.gstMode === "bill") {
+                          const r = Number(parsed.billGstRate) || 0;
+                          setParsed((p) => ({
+                            ...p,
+                            gstMode: "item",
+                            items: p.items.map((it) => ({ ...it, gstRate: r }))
+                          }));
+                        } else {
+                          const firstRate = Number(parsed.items.find((it) => Number(it.gstRate) > 0)?.gstRate) || 0;
+                          setParsed((p) => ({
+                            ...p,
+                            gstMode: "bill",
+                            billGstRate: p.billGstRate || firstRate
+                          }));
+                        }
+                      }}
+                    >
+                      {parsed.gstMode === "bill" ? "Switch to per-item GST" : "Apply GST after subtotal"}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={addItem}>
+                    <Plus className="h-3.5 w-3.5" /> Add
+                  </Button>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -322,6 +408,7 @@ export default function AiUploadPage() {
                     item={it}
                     computed={computed?.items[i]}
                     gstOn={gstOn}
+                    showItemGst={gstOn && parsed.gstMode === "item"}
                     inventory={inventory}
                     onChange={(patch) => setItem(i, patch)}
                     onRemove={() => removeItem(i)}
@@ -337,15 +424,65 @@ export default function AiUploadPage() {
 
             {/* Totals */}
             <div className="rounded-md border bg-muted/30 p-3 space-y-1.5 text-sm">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <label className="text-xs text-muted-foreground whitespace-nowrap">Bill-level Discount (₹)</label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className="h-8 w-32 text-right"
+                  value={parsed.invoiceDiscount ?? 0}
+                  onChange={(e) => setParsed({ ...parsed, invoiceDiscount: Number(e.target.value) })}
+                />
+              </div>
               <Row label="Subtotal" value={formatINR(computed?.subtotal || 0)} />
+              {gstOn && parsed.gstMode === "bill" && (
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-muted-foreground whitespace-nowrap">GST % (after subtotal)</label>
+                  <Select
+                    className="h-8 w-28"
+                    value={parsed.billGstRate ?? 0}
+                    onChange={(e) => setParsed({ ...parsed, billGstRate: Number(e.target.value) })}
+                  >
+                    {[...new Set([...GST_SLABS, Number(parsed.billGstRate || 0)])].sort((a, b) => a - b).map((r) => (
+                      <option key={r} value={r}>{r}%</option>
+                    ))}
+                  </Select>
+                </div>
+              )}
               {gstOn && (interstate
                 ? <Row label="IGST" value={formatINR(computed?.igst || 0)} />
                 : (<><Row label="CGST" value={formatINR(computed?.cgst || 0)} /><Row label="SGST" value={formatINR(computed?.sgst || 0)} /></>))}
               {gstOn && <Row label="Total Tax (GST)" value={formatINR(totalTax)} />}
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-primary"
+                    checked={Boolean(parsed.roundToRupee)}
+                    onChange={(e) => setParsed({ ...parsed, roundToRupee: e.target.checked })}
+                  />
+                  Round total to ₹1
+                </label>
+                <span>{Boolean(computed?.roundOff) ? formatINR(computed.roundOff) : "₹0.00"}</span>
+              </div>
               <div className="border-t pt-2 mt-2 flex items-baseline justify-between">
                 <span className="font-semibold">Total Amount</span>
                 <span className="text-2xl font-bold">{formatINR(computed?.grandTotal || 0)}</span>
               </div>
+              {parsed.printedTotal > 0 && (
+                Math.abs((computed?.grandTotal || 0) - parsed.printedTotal) <= 1 ? (
+                  <div className="text-xs text-emerald-700 flex items-center gap-1.5 pt-1">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    Matches printed bill total ({formatINR(parsed.printedTotal)})
+                  </div>
+                ) : (
+                  <div className="text-xs text-amber-700 flex items-center gap-1.5 pt-1">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    Printed bill total is {formatINR(parsed.printedTotal)} (difference {formatINR(Math.abs((computed?.grandTotal || 0) - parsed.printedTotal))}) — review Qty, Rate, Disc, or GST%.
+                  </div>
+                )
+              )}
             </div>
 
             <Field label="Notes">
@@ -368,7 +505,8 @@ export default function AiUploadPage() {
   );
 }
 
-function ItemCard({ item, computed, gstOn, inventory, onChange, onRemove }) {
+function ItemCard({ item, computed, gstOn, showItemGst, inventory, onChange, onRemove }) {
+  const lineAmount = round2(Math.max(0, (Number(item.quantity) || 0) * (Number(item.purchasePrice) || 0) - (Number(item.discount) || 0)));
   return (
     <div className="rounded-md border-2 border-slate-300 p-3 space-y-2 bg-background shadow-sm">
       <div className="flex flex-col gap-2 mb-2 border-b pb-3">
@@ -412,27 +550,72 @@ function ItemCard({ item, computed, gstOn, inventory, onChange, onRemove }) {
           <Input value={item.unit} onChange={(e) => onChange({ unit: e.target.value })} />
         </LabeledMini>
         <LabeledMini label="Rate">
-          <Input type="number" min={0} step="0.01" value={item.purchasePrice} onChange={(e) => onChange({ purchasePrice: Number(e.target.value) })} />
+          <Input type="number" min={0} step="any" value={item.purchasePrice} onChange={(e) => onChange({ purchasePrice: Number(e.target.value) })} />
         </LabeledMini>
-        {gstOn && (
+        {showItemGst && (
           <LabeledMini label="GST%">
             <Select value={item.gstRate} onChange={(e) => onChange({ gstRate: Number(e.target.value) })}>
-              {GST_SLABS.map((r) => <option key={r} value={r}>{r}%</option>)}
+              {[...new Set([...GST_SLABS, Number(item.gstRate || 0)])].sort((a, b) => a - b).map((r) => (
+                <option key={r} value={r}>{r}%</option>
+              ))}
             </Select>
           </LabeledMini>
         )}
-        <LabeledMini label="Disc">
-          <Input type="number" min={0} step="0.01" value={item.discount} onChange={(e) => onChange({ discount: Number(e.target.value) })} />
+        <LabeledMini
+          className={!showItemGst ? "col-span-2" : ""}
+          label={item.discountMode === "percent" ? `Disc% (−${formatINR(item.discount || 0)})` : "Disc (₹)"}
+        >
+          <div className="flex gap-1">
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              value={item.discountValue ?? item.discount}
+              onChange={(e) => onChange({ discountValue: Number(e.target.value) })}
+            />
+            <Select
+              className="w-16 px-1.5"
+              aria-label="Discount type"
+              value={item.discountMode || "flat"}
+              onChange={(e) => {
+                const mode = e.target.value;
+                const qty = Number(item.quantity) || 0;
+                const price = Number(item.purchasePrice) || 0;
+                const gross = qty * price;
+                if (mode === "percent") {
+                  const pct = gross > 0 ? round2(((Number(item.discount) || 0) / gross) * 100) : 0;
+                  onChange({ discountMode: "percent", discountValue: pct });
+                } else {
+                  onChange({ discountMode: "flat", discountValue: Number(item.discount) || 0 });
+                }
+              }}
+            >
+              <option value="flat">₹</option>
+              <option value="percent">%</option>
+            </Select>
+          </div>
         </LabeledMini>
-        <div className="text-right pt-5 text-sm font-semibold">{formatINR(computed?.total || 0)}</div>
+        <LabeledMini label="Amount (₹)">
+          <Input
+            type="number"
+            min={0}
+            step="any"
+            className="text-right font-semibold"
+            value={lineAmount}
+            onChange={(e) => onChange(patchItemForAmount(item, e.target.value))}
+          />
+          {showItemGst && Number(item.gstRate) > 0 && (
+            <div className="text-[10px] text-muted-foreground text-right mt-0.5">incl. {item.gstRate}% GST: {formatINR(computed?.total || 0)}</div>
+          )}
+        </LabeledMini>
       </div>
     </div>
   );
 }
 
-function LabeledMini({ label, children }) {
+function LabeledMini({ label, className = "", children }) {
   return (
-    <label className="block">
+    <label className={`block ${className}`}>
       <span className="text-[10px] text-muted-foreground tracking-wide">{label}</span>
       {children}
     </label>

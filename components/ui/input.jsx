@@ -1,5 +1,6 @@
 "use client";
 import { forwardRef, useEffect, useRef, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const Input = forwardRef(function Input({ className, type = "text", value, onChange, onFocus, onBlur, ...props }, ref) {
@@ -70,6 +71,29 @@ export const Input = forwardRef(function Input({ className, type = "text", value
       className={inputClass}
       {...props}
     />
+  );
+});
+
+export const PasswordInput = forwardRef(function PasswordInput({ className, ...props }, ref) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <Input
+        ref={ref}
+        type={show ? "text" : "password"}
+        className={cn("pr-10", className)}
+        {...props}
+      />
+      <button
+        type="button"
+        onClick={() => setShow((s) => !s)}
+        aria-label={show ? "Hide password" : "Show password"}
+        title={show ? "Hide password" : "Show password"}
+        className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground rounded-r-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
   );
 });
 

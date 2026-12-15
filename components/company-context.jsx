@@ -83,6 +83,9 @@ export async function api(path, opts = {}) {
   let json = null;
   try { json = await res.json(); } catch {}
   if (!res.ok || (json && json.ok === false)) {
+    if (typeof window !== "undefined" && res.status === 401 && !window.location.pathname.startsWith("/login")) {
+      window.location.assign("/login");
+    }
     const msg = (json && json.error) || `Request failed (${res.status})`;
     const err = new Error(msg);
     err.status = res.status;

@@ -133,6 +133,7 @@ Open **Settings** from the left menu.
 | **Invoice template** | Choose what the GST invoice shows and rename its parts. You can also set the invoice number format, such as `INV/{FY}/{###}`. There is a live preview. |
 | **Low stock alert** | The default number of units below which an item counts as low on stock. Items with their own threshold keep it. `0` turns the default off. |
 | **Terms & Conditions** | One term per line. They print numbered on the invoice. |
+| **Login & session duration** | Pick how many days before the app asks you to sign in again, or choose **None** so login is not asked. |
 | **Recovery code** | Makes a new recovery code and shows it once. The old code stops working. Write the new one down. |
 | **Updates** | *Check for updates* looks for a newer BillBharat. If there is one, you confirm, it downloads, installs and restarts. Your books are kept. Needs internet only at that moment. The portable version cannot update itself; download the new installer. |
 | **Product master names** | One name per line. The AI purchase reader uses these to match supplier item names. |

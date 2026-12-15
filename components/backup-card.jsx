@@ -64,40 +64,52 @@ export function BackupCard() {
   }
 
   return (
-    <Card className="border-2 border-transparent bg-card">
-      <CardHeader className="flex flex-row items-center gap-4 space-y-0 pb-2">
-        <div className="rounded-lg bg-primary/10 p-3">
-          <DatabaseBackup className="h-6 w-6 text-primary" />
+    <Card className="h-full flex flex-col rounded-2xl border bg-card shadow-sm transition-shadow hover:shadow-md">
+      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
+        <div className="flex items-start gap-3">
+          <div className="rounded-xl bg-primary/10 p-2.5 text-primary shrink-0">
+            <DatabaseBackup className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Data safety</div>
+            <CardTitle className="text-base font-semibold mt-0.5">Backup &amp; Restore</CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">All companies, books, logo and uploaded bills in one file.</p>
+          </div>
         </div>
-        <div>
-          <CardTitle className="text-lg font-bold">Backup &amp; Restore</CardTitle>
-          <p className="text-xs text-muted-foreground mt-0.5">All companies, books, logo and uploaded bills in one file.</p>
-        </div>
-      </CardHeader>
-      <CardContent className="pt-4 space-y-3">
-        <p className="text-sm text-muted-foreground">
-          Backed up automatically every day and before every update (last 30 of each kind are kept).
-          {st && <> Last daily backup: <b>{st.lastDaily ? formatDate(st.lastDaily) : "none yet"}</b>. Saved in <span className="font-mono text-xs">{st.localDir}</span>.</>}
-        </p>
-
-        <label className="block text-sm space-y-1">
-          <span className="font-medium">Extra backup folders (one per line, up to 5)</span>
-          <Textarea rows={3} className="font-mono text-xs" value={folders} onChange={(e) => setFolders(e.target.value)}
-            placeholder={"G:\\My Drive\\BillBharat Backups\nE:\\BillBharat\n\\\\OFFICE-PC\\Backups\\BillBharat"} />
-          <span className="block text-xs text-muted-foreground">
-            Use a folder that is not on C: so a Windows reset cannot take it. For cloud backup install Google Drive for desktop,
-            OneDrive or Dropbox and give its folder here (e.g. <span className="font-mono">G:\My Drive\…</span>); it uploads every copy by itself.
-            A pen drive, another disk or a shared network folder works too. A shared Drive link cannot be used directly.
+        {st && (
+          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+            needsAttention(st) ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"
+          }`}>
+            {needsAttention(st) ? "Action needed" : "Protected"}
           </span>
-        </label>
-        {st && (st.folders.length > 0) && (
-          <p className={`text-xs ${st.lastOffsiteError ? "text-destructive" : "text-muted-foreground"}`}>
-            Last copy to these folders: {st.lastOffsite ? new Date(st.lastOffsite).toLocaleString() : "never"}
-            {st.lastOffsiteError && <> · Failed: {st.lastOffsiteError} (pen drive unplugged or folder offline?)</>}
-          </p>
         )}
+      </CardHeader>
+      <CardContent className="flex-1 flex flex-col justify-between space-y-3">
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Backed up automatically every day and before every update (last 30 of each kind are kept).
+            {st && <> Last daily backup: <b className="text-foreground">{st.lastDaily ? formatDate(st.lastDaily) : "none yet"}</b>. Saved in <span className="font-mono text-xs">{st.localDir}</span>.</>}
+          </p>
 
-        <div className="flex flex-wrap gap-2">
+          <label className="block text-sm space-y-1">
+            <span className="font-medium text-xs uppercase tracking-wide text-muted-foreground">Extra backup folders (one per line, up to 5)</span>
+            <Textarea rows={3} className="font-mono text-xs" value={folders} onChange={(e) => setFolders(e.target.value)}
+              placeholder={"G:\\My Drive\\BillBharat Backups\nE:\\BillBharat\n\\\\OFFICE-PC\\Backups\\BillBharat"} />
+            <span className="block text-xs text-muted-foreground">
+              Use a folder that is not on C: so a Windows reset cannot take it. For cloud backup install Google Drive for desktop,
+              OneDrive or Dropbox and give its folder here (e.g. <span className="font-mono">G:\My Drive\…</span>); it uploads every copy by itself.
+              A pen drive, another disk or a shared network folder works too. A shared Drive link cannot be used directly.
+            </span>
+          </label>
+          {st && (st.folders.length > 0) && (
+            <p className={`text-xs ${st.lastOffsiteError ? "text-destructive" : "text-muted-foreground"}`}>
+              Last copy to these folders: {st.lastOffsite ? new Date(st.lastOffsite).toLocaleString() : "never"}
+              {st.lastOffsiteError && <> · Failed: {st.lastOffsiteError} (pen drive unplugged or folder offline?)</>}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
           <Button size="sm" disabled={busy} onClick={saveFolders}>Save folders</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={backupNow}>Back up now</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => { window.location.href = "/api/backup"; }}>Download a copy</Button>
@@ -156,16 +168,27 @@ export function ResetCard() {
   }
 
   return (
-    <Card className="border-destructive/40">
-      <CardHeader className="pb-2"><CardTitle className="text-lg font-bold text-destructive">Reset (erase all books)</CardTitle></CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <Card className="h-full flex flex-col rounded-2xl border border-destructive/30 bg-destructive/[0.03] shadow-sm transition-shadow hover:shadow-md">
+      <CardHeader className="flex flex-row items-start gap-3 space-y-0 pb-3">
+        <div className="rounded-xl bg-destructive/10 p-2.5 text-destructive shrink-0">
+          <TriangleAlert className="h-5 w-5" />
+        </div>
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-destructive/80">Danger zone</div>
+          <CardTitle className="text-base font-semibold text-destructive mt-0.5">Reset (erase all books)</CardTitle>
+          <p className="text-xs text-muted-foreground mt-0.5">Factory reset all companies while keeping your login.</p>
+        </div>
+      </CardHeader>
+      <CardContent className="flex-1 flex flex-col justify-between space-y-3 text-sm">
         <p className="text-muted-foreground">
           Deletes every company with its customers, items, invoices, purchases, payments, logo and uploaded bills.
           Your login stays. A full backup is saved first, so <b>Restore from file…</b> can bring it all back.
         </p>
-        <Button size="sm" variant="outline" className="border-destructive text-destructive" onClick={() => { setPassword(""); setOpen(true); }}>
-          Reset all books…
-        </Button>
+        <div>
+          <Button size="sm" variant="outline" className="border-destructive text-destructive hover:bg-destructive/10" onClick={() => { setPassword(""); setOpen(true); }}>
+            Reset all books…
+          </Button>
+        </div>
         <Dialog open={open} onClose={() => !busy && setOpen(false)} title="Erase all books?">
           <form onSubmit={erase} className="space-y-3">
             <p className="text-sm">Type your login password to confirm. This erases <b>all companies</b> on this PC.</p>

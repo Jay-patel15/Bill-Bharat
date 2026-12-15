@@ -2,28 +2,44 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
-import { AlertTriangle, Building2, FileText, KeyRound, RefreshCw, ScrollText, Tags, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Building2, FileText, KeyRound, RefreshCw, ScrollText, ShieldCheck, Tags, Trash2, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
+import { Input, PasswordInput, Select, Textarea } from "@/components/ui/input";
 import { api, useCompany } from "@/components/company-context";
 import { NoCompanySelected } from "@/components/empty-state";
 import { BackupCard, ResetCard } from "@/components/backup-card";
 import { useToast } from "@/components/ui/toast";
 
-function Section({ icon: Icon, title, hint, children }) {
+function Section({ icon: Icon, eyebrow, title, hint, badge, className = "", iconClassName = "bg-primary/10 text-primary", children }) {
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-2">
-        <div className="rounded-md bg-primary/10 p-2"><Icon className="h-5 w-5 text-primary" /></div>
-        <div>
-          <CardTitle className="text-base font-semibold">{title}</CardTitle>
-          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    <Card className={`h-full flex flex-col rounded-2xl border bg-card shadow-sm transition-shadow hover:shadow-md ${className}`}>
+      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className={`rounded-xl p-2.5 shrink-0 ${iconClassName}`}>
+            <Icon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            {eyebrow && <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{eyebrow}</div>}
+            <CardTitle className="text-base font-semibold mt-0.5">{title}</CardTitle>
+            {hint && <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>}
+          </div>
         </div>
+        {badge ? <div className="shrink-0">{badge}</div> : null}
       </CardHeader>
-      <CardContent className="space-y-3">{children}</CardContent>
+      <CardContent className="flex-1 flex flex-col justify-between space-y-3">{children}</CardContent>
     </Card>
   );
+}
+
+function StatusPill({ tone = "muted", children }) {
+  const styles = {
+    green: "bg-emerald-100 text-emerald-800",
+    amber: "bg-amber-100 text-amber-800",
+    blue: "bg-sky-100 text-sky-800",
+    muted: "bg-muted text-muted-foreground"
+  };
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${styles[tone] || styles.muted}`}>{children}</span>;
 }
 
 /** Gemini key for the optional AI purchase-bill reader. Stored encrypted on this PC. */
@@ -55,18 +71,144 @@ function GeminiKey() {
   });
 
   return (
-    <Section icon={KeyRound} title="Gemini AI bill reader (optional)" hint="Reads purchase bills from PDF or photo. Needs internet only while reading.">
-      <p className="text-sm">
-        Status: {status.hasKey ? <b className="text-emerald-700">Key saved ({status.maskedKey})</b> : <b className="text-muted-foreground">Off: no key</b>}
+    <Section
+      icon={KeyRound}
+      eyebrow="Automation"
+      title="Gemini AI bill reader"
+      hint="Reads purchase bills from PDF or photo. Needs internet only while reading."
+      className="md:col-span-6 xl:col-span-4"
+      iconClassName="bg-amber-500/15 text-amber-700"
+      badge={status.hasKey ? <StatusPill tone="green">Active</StatusPill> : <StatusPill>Off</StatusPill>}
+    >
+      <div className="space-y-2.5">
+        <p className="text-xs text-muted-foreground">
+          {status.hasKey ? <>Saved key: <b className="text-foreground font-mono">{status.maskedKey}</b></> : "No API key saved yet. Create a free key at aistudio.google.com/app/apikey and paste it below."}
+        </p>
+        <form onSubmit={save} className="space-y-2">
+          <PasswordInput
+            placeholder="Paste Gemini API key"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={busy || key.trim().length < 10}>Save</Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy || (!key && !status.hasKey)} onClick={test}>Test</Button>
+            {status.hasKey && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={remove}>Remove</Button>}
+          </div>
+        </form>
+      </div>
+      {msg && <p className={`text-xs ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</p>}
+    </Section>
+  );
+}
+
+const LOGIN_DURATION_PRESETS = [
+  { value: "none", label: "None (Don't ask for login)" },
+  { value: "1", label: "Every 1 day" },
+  { value: "3", label: "Every 3 days" },
+  { value: "7", label: "Every 7 days (default)" },
+  { value: "15", label: "Every 15 days" },
+  { value: "30", label: "Every 30 days" },
+  { value: "90", label: "Every 90 days" },
+  { value: "custom", label: "Custom days…" }
+];
+
+const PRESET_DAY_VALUES = new Set(["none", "1", "3", "7", "15", "30", "90"]);
+
+/** Controls whether login is required and after how many days the user must sign in again. */
+function LoginFrequencyCard() {
+  const toast = useToast();
+  const [saved, setSaved] = useState(null);
+  const [choice, setChoice] = useState("7");
+  const [customDays, setCustomDays] = useState("10");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api("/api/settings/auth")
+      .then((r) => {
+        const val = r?.sessionDays === "none" ? "none" : String(r?.sessionDays ?? 7);
+        setSaved(r?.sessionDays ?? 7);
+        if (PRESET_DAY_VALUES.has(val)) {
+          setChoice(val);
+        } else {
+          setChoice("custom");
+          setCustomDays(val);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const targetValue = choice === "none" ? "none" : (choice === "custom" ? Math.floor(Number(customDays)) : Number(choice));
+  const unchanged = saved !== null && (saved === "none" ? targetValue === "none" : Number(saved) === Number(targetValue));
+
+  async function save(e) {
+    e.preventDefault();
+    if (choice !== "none" && (!Number.isFinite(targetValue) || targetValue < 1 || targetValue > 3650)) {
+      return toast({ type: "error", title: "Invalid duration", message: "Enter 1 to 3650 days, or choose None." });
+    }
+    setBusy(true);
+    try {
+      const r = await api("/api/settings/auth", {
+        method: "PUT",
+        body: JSON.stringify({ sessionDays: targetValue })
+      });
+      setSaved(r.sessionDays);
+      toast({ type: "success", title: "Login setting saved", message: r.message });
+    } catch (err) {
+      toast({ type: "error", title: "Could not save", message: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Section
+      icon={ShieldCheck}
+      eyebrow="Security"
+      title="Login & session duration"
+      hint="Choose how many days before login is asked again, or pick None so login is never asked."
+      className="md:col-span-3 xl:col-span-5"
+      iconClassName="bg-sky-500/15 text-sky-700"
+      badge={
+        saved === "none" ? <StatusPill tone="amber">OFF</StatusPill>
+          : saved ? <StatusPill tone="green">Every {saved}d</StatusPill>
+          : null
+      }
+    >
+      <p className="text-xs text-muted-foreground">
+        {saved === "none"
+          ? "Login prompt is OFF — the app opens directly without asking for your password."
+          : saved
+            ? <>Login prompt is <b className="text-foreground">ON</b> — asks to sign in again every <b className="text-foreground">{saved} day{Number(saved) === 1 ? "" : "s"}</b>.</>
+            : "Loading…"}
       </p>
-      <form onSubmit={save} className="flex flex-wrap gap-2">
-        <Input type="password" className="flex-1 min-w-[220px]" placeholder="Paste API key from aistudio.google.com/app/apikey"
-          value={key} onChange={(e) => setKey(e.target.value)} />
-        <Button type="submit" size="sm" disabled={busy || key.trim().length < 10}>Save</Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy || (!key && !status.hasKey)} onClick={test}>Test</Button>
-        {status.hasKey && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={remove}>Remove</Button>}
+      <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+        <label className="text-xs flex-1 min-w-[190px]">
+          <span className="block text-muted-foreground mb-1">Ask for login after</span>
+          <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
+            {LOGIN_DURATION_PRESETS.map((opt) => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
+          </Select>
+        </label>
+        {choice === "custom" && (
+          <label className="text-xs">
+            <span className="block text-muted-foreground mb-1">Days</span>
+            <Input
+              type="number"
+              min={1}
+              max={3650}
+              step={1}
+              className="w-24"
+              value={customDays}
+              onChange={(e) => setCustomDays(e.target.value)}
+            />
+          </label>
+        )}
+        <Button type="submit" size="sm" disabled={busy || saved === null || unchanged}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
       </form>
-      {msg && <p className={`text-sm ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</p>}
     </Section>
   );
 }
@@ -86,10 +228,21 @@ function RecoveryCode() {
   }
 
   return (
-    <Section icon={KeyRound} title="Recovery code" hint="Used to reset your password if you forget it. Shown only once, so write it down.">
-      <Button size="sm" variant="outline" disabled={busy} onClick={regenerate}>{code ? "Make another code" : "Make new recovery code"}</Button>
-      {code && <p className="font-mono text-lg font-semibold tracking-wider">{code}</p>}
-      {err && <p className="text-sm text-destructive">{err}</p>}
+    <Section
+      icon={KeyRound}
+      eyebrow="Security"
+      title="Recovery code"
+      hint="Used to reset your password if you forget it. Shown only once, so write it down."
+      className="md:col-span-3 xl:col-span-3"
+      iconClassName="bg-sky-500/15 text-sky-700"
+    >
+      <div className="space-y-2">
+        {code && <p className="rounded-lg border bg-muted/50 px-3 py-2 text-center font-mono text-sm font-semibold tracking-wider select-all">{code}</p>}
+        {err && <p className="text-xs text-destructive">{err}</p>}
+      </div>
+      <div>
+        <Button size="sm" variant="outline" disabled={busy} onClick={regenerate}>{code ? "Make another code" : "Make new recovery code"}</Button>
+      </div>
     </Section>
   );
 }
@@ -122,11 +275,20 @@ function UpdateCard() {
   }
 
   return (
-    <Section icon={RefreshCw} title="Updates" hint="Looks for a newer BillBharat on GitHub. Your books are not changed by an update.">
-      {desktop
-        ? <Button size="sm" variant="outline" disabled={busy} onClick={check}>{busy ? "Checking…" : "Check for updates"}</Button>
-        : <p className="text-sm text-muted-foreground">Works in the BillBharat desktop app only (not in a browser on localhost).</p>}
-      {msg && <p className={`text-sm ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</p>}
+    <Section
+      icon={RefreshCw}
+      eyebrow="App"
+      title="Updates"
+      hint="Looks for a newer BillBharat on GitHub. Your books are never changed by an update."
+      className="md:col-span-6 xl:col-span-3"
+      badge={<StatusPill tone={desktop ? "blue" : "muted"}>{desktop ? "Desktop" : "Browser"}</StatusPill>}
+    >
+      {msg && <p className={`text-xs ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</p>}
+      <div>
+        {desktop
+          ? <Button size="sm" variant="outline" disabled={busy} onClick={check}>{busy ? "Checking…" : "Check for updates"}</Button>
+          : <p className="text-xs text-muted-foreground">Auto-updates work in the installed desktop app only.</p>}
+      </div>
     </Section>
   );
 }
@@ -158,13 +320,19 @@ function TermsEditor() {
   }
 
   return (
-    <Section icon={ScrollText} title="Terms & Conditions" hint="One term per line; they are numbered 1, 2, 3… on the invoice.">
-      <form onSubmit={save} className="space-y-2">
+    <Section
+      icon={ScrollText}
+      eyebrow="Documents"
+      title="Terms & Conditions"
+      hint="One term per line; they are numbered 1, 2, 3… on the invoice."
+      className="md:col-span-6 xl:col-span-5"
+    >
+      <form onSubmit={save} className="flex-1 flex flex-col justify-between space-y-2.5">
         <Textarea rows={5} maxLength={1500} value={text} onChange={(e) => setText(e.target.value)}
           placeholder={TERMS_EXAMPLE} />
         <div className="flex items-center gap-3">
           <Button type="submit" size="sm" disabled={busy || text.trim() === (active.termsAndConditions || "").trim()}>{busy ? "Saving…" : "Save terms"}</Button>
-          {msg && <span className={`text-sm ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</span>}
+          {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-destructive"}`}>{msg.text}</span>}
         </div>
       </form>
     </Section>
@@ -238,29 +406,38 @@ function ProductNames() {
   }
 
   return (
-    <Section icon={Tags} title="Product master names" hint="One name per line, or import a CSV with a name column. The AI reader matches supplier item names to these.">
-      <form onSubmit={add} className="space-y-2">
-        <Textarea rows={3} placeholder={"TMT Bar 12mm\nCement OPC 53"} value={text} onChange={(e) => setText(e.target.value)} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="sm" disabled={busy || !text.trim()}>{busy ? "Adding…" : "Add names"}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5 mr-1" /> Import names from CSV
-          </Button>
-        </div>
-      </form>
-      <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={importCsv} />
-      {list.length > 0 && (
-        <ul className="max-h-64 overflow-auto divide-y rounded border text-sm">
-          {list.map((m) => (
-            <li key={m.id} className="flex items-center justify-between px-3 py-1.5">
-              <span>{m.realName}{m.systemName && m.systemName !== m.realName ? <span className="text-muted-foreground"> → {m.systemName}</span> : null}</span>
-              <button onClick={() => remove(m.id)} className="text-muted-foreground hover:text-destructive" aria-label={`Remove ${m.realName}`}>
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <Section
+      icon={Tags}
+      eyebrow="AI Matching"
+      title="Product master names"
+      hint="One name per line, or import a CSV. The AI reader matches supplier wording onto these."
+      className="md:col-span-3 xl:col-span-4"
+      badge={<StatusPill>{list.length} saved</StatusPill>}
+    >
+      <div className="space-y-2.5">
+        <form onSubmit={add} className="space-y-2">
+          <Textarea rows={3} placeholder={"TMT Bar 12mm\nCement OPC 53"} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={busy || !text.trim()}>{busy ? "Adding…" : "Add names"}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5 mr-1" /> Import CSV
+            </Button>
+          </div>
+        </form>
+        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={importCsv} />
+        {list.length > 0 && (
+          <ul className="max-h-44 overflow-auto divide-y rounded-lg border text-sm">
+            {list.map((m) => (
+              <li key={m.id} className="flex items-center justify-between px-3 py-1.5">
+                <span className="truncate pr-2">{m.realName}{m.systemName && m.systemName !== m.realName ? <span className="text-muted-foreground"> → {m.systemName}</span> : null}</span>
+                <button onClick={() => remove(m.id)} className="text-muted-foreground hover:text-destructive shrink-0" aria-label={`Remove ${m.realName}`}>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Section>
   );
 }
@@ -294,51 +471,104 @@ function LowStockCard() {
   }
 
   return (
-    <Section icon={AlertTriangle} title="Low stock alert" hint="An item is low when its stock is at or below its alert level. Items with no threshold of their own use this value.">
-      <p className="text-sm">
-        Current default: {saved > 0 ? <b>{saved} units</b> : <b className="text-muted-foreground">off (no default alert)</b>}
-      </p>
-      <form onSubmit={save} className="flex flex-wrap items-end gap-2">
-        <label className="text-xs">
-          <span className="block text-muted-foreground mb-1">Default level (units)</span>
-          <Input type="number" min="0" step="any" className="w-40" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="low-stock-help" />
-        </label>
-        <Button type="submit" size="sm" disabled={busy || value === String(saved ?? "")}>{busy ? "Saving…" : "Save"}</Button>
-      </form>
-      <p id="low-stock-help" className="text-xs text-muted-foreground">Set 0 to turn the default alert off. Per-item thresholds in Inventory still apply.</p>
+    <Section
+      icon={AlertTriangle}
+      eyebrow="Inventory"
+      title="Low stock alert"
+      hint="Default threshold when an item's own threshold is 0."
+      className="md:col-span-3 xl:col-span-3"
+      iconClassName="bg-amber-500/15 text-amber-700"
+      badge={saved !== null ? <StatusPill tone={saved > 0 ? "amber" : "muted"}>{saved > 0 ? `${saved} units` : "Off"}</StatusPill> : null}
+    >
+      <div className="space-y-2">
+        <div className="rounded-xl border bg-muted/30 px-3 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Current default</div>
+          <div className="text-xl font-bold mt-0.5">{saved > 0 ? `${saved} units` : "Off"}</div>
+        </div>
+        <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+          <label className="text-xs flex-1 min-w-[110px]">
+            <span className="block text-muted-foreground mb-1">Default level (units)</span>
+            <Input type="number" min="0" step="any" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="low-stock-help" />
+          </label>
+          <Button type="submit" size="sm" disabled={busy || value === String(saved ?? "")}>{busy ? "Saving…" : "Save"}</Button>
+        </form>
+      </div>
+      <p id="low-stock-help" className="text-xs text-muted-foreground">Set 0 to turn off. Per-item thresholds in Inventory still win.</p>
     </Section>
   );
 }
 
 export default function SettingsPage() {
-  const toast = useToast();
   const { active } = useCompany();
   if (!active) return <NoCompanySelected />;
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold">Settings</h1>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Section icon={Building2} title="Company details" hint={`Name, GSTIN, PAN, address, contacts, logo and bank details of ${active.name}.`}>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <p className="text-sm text-muted-foreground">Manage company branding, security, AI bill reading, backups and defaults.</p>
+        </div>
+        <div className="flex items-center gap-2 rounded-full border bg-card px-3.5 py-1.5 text-xs shadow-sm">
+          <Building2 className="h-3.5 w-3.5 text-primary" />
+          <span className="font-medium">{active.name}</span>
+          <span className="text-muted-foreground">· {active.gstNumber || "Non-GST"}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-6 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Row 1 (md: 3+3, 6 | xl: 5+4+3) */}
+        <Section
+          icon={Building2}
+          eyebrow="Workspace"
+          title="Company details"
+          hint={`GSTIN, PAN, address, logo and bank details of ${active.name}.`}
+          className="md:col-span-3 xl:col-span-5 bg-gradient-to-br from-primary/[0.04] via-card to-card"
+        >
+          <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+            {active.gstNumber && <span className="rounded-md border bg-background px-2 py-0.5 font-mono">{active.gstNumber}</span>}
+            {active.state && <span className="rounded-md border bg-background px-2 py-0.5">{active.state}</span>}
+            {active.phone && <span className="rounded-md border bg-background px-2 py-0.5">{active.phone}</span>}
+          </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/settings/company"><Button size="sm">Edit company details</Button></Link>
             <Link href="/companies"><Button size="sm" variant="outline">All companies</Button></Link>
           </div>
         </Section>
-        <Section icon={FileText} title="Invoice templates" hint="Choose what each document shows and what each part is called. Each has its own live preview.">
+
+        <Section
+          icon={FileText}
+          eyebrow="Documents"
+          title="Invoice templates"
+          hint="Choose what each PDF prints and customize labels with a live preview."
+          className="md:col-span-3 xl:col-span-4"
+        >
+          <p className="text-xs text-muted-foreground">Separate layouts &amp; number series per document type.</p>
           <div className="flex flex-wrap gap-2">
             <Link href="/settings/invoice-template?type=invoice"><Button size="sm" variant="outline">Tax invoice template</Button></Link>
             <Link href="/settings/invoice-template?type=quotation"><Button size="sm" variant="outline">Quotation template</Button></Link>
           </div>
         </Section>
-        <LowStockCard />
-        <TermsEditor />
-        <BackupCard />
-        <GeminiKey />
-        <RecoveryCode />
-        <ProductNames />
+
         <UpdateCard />
-        <ResetCard />
+
+        {/* Row 2 (md: 3+3, 6 | xl: 5+3+4) */}
+        <LoginFrequencyCard />
+        <RecoveryCode />
+        <GeminiKey />
+
+        {/* Row 3 (md: 6, 3+3 | xl: 5+4+3) */}
+        <TermsEditor />
+        <ProductNames />
+        <LowStockCard />
+
+        {/* Row 4 (md: 6, 6 | xl: 8+4) */}
+        <div className="md:col-span-6 xl:col-span-8">
+          <BackupCard />
+        </div>
+        <div className="md:col-span-6 xl:col-span-4">
+          <ResetCard />
+        </div>
       </div>
     </div>
   );

@@ -11,6 +11,7 @@
 import crypto from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { getSetting, setSetting, deleteSetting } from "@/lib/db";
+import { reconcileExtractedPurchase } from "@/lib/purchase-ocr";
 
 const MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
 const SETTING = "gemini_api_key";
@@ -61,13 +62,28 @@ export async function clearApiKey() {
 
 // --- calls -----------------------------------------------------------------
 
-const EXTRACTION_PROMPT = `You are an expert at parsing Indian GST purchase invoices. Read the supplied document text or image and return ONLY valid minified JSON, no commentary, matching this schema:
+const EXTRACTION_PROMPT = `You are an expert accountant at parsing Indian GST purchase tax invoices. Read the supplied document carefully and return ONLY valid minified JSON matching this schema (no commentary, no markdown):
 
 {
   "supplierName": string,
   "supplierGst": string,
   "billNumber": string,
   "billDate": "YYYY-MM-DD",
+  "taxIncludedInRate": boolean,
+  "hasPerItemGst": boolean,
+  "summaryGstRate": number | null,
+  "cgstRate": number,
+  "sgstRate": number,
+  "igstRate": number,
+  "invoiceDiscount": number,
+  "extraCharges": number,
+  "taxableValue": number,
+  "roundOff": number,
+  "subtotal": number,
+  "cgst": number,
+  "sgst": number,
+  "igst": number,
+  "total": number,
   "items": [
     {
       "name": string,
@@ -75,23 +91,25 @@ const EXTRACTION_PROMPT = `You are an expert at parsing Indian GST purchase invo
       "quantity": number,
       "unit": string,
       "purchasePrice": number,
-      "gstRate": number,
-      "discount": number
+      "discountPercent": number,
+      "discountAmount": number,
+      "lineAmount": number,
+      "gstRate": number | null
     }
-  ],
-  "subtotal": number,
-  "cgst": number,
-  "sgst": number,
-  "igst": number,
-  "total": number
+  ]
 }
 
 Rules:
-- gstRate must be a number like 5, 12, 18, 28 (no % sign).
-- purchasePrice is the unit rate before tax.
-- If a field is missing in the document, use empty string for strings, 0 for numbers, [] for arrays.
-- Convert dates to ISO YYYY-MM-DD.
-- Do not invent data; only return what you can read.`;
+- Seller vs Buyer: Extract the SELLER / SUPPLIER (issuer of the invoice) in supplierName and supplierGst — NEVER the buyer/receiver.
+- Numbers: Strip commas and currency symbols (e.g. "9,315.20" -> 9315.2).
+- Discounts: Check the column header! If the header says "Disc%", "Dis%", or has "%", put the percentage in discountPercent (e.g. 59 for 59.00%) and 0 in discountAmount. Only put flat rupee discounts in discountAmount.
+- If there is a bill-level discount deducted AFTER the item subtotal (before GST), put it in invoiceDiscount and put the resulting post-discount taxable value in taxableValue.
+- extraCharges: Any freight, packing, courier, or loading charges added after subtotal (0 if none).
+- lineAmount: Extract the printed net line amount shown at the right end of each item row.
+- purchasePrice: The unit rate shown for each item row (before tax unless taxIncludedInRate is true).
+- GST rates & hasPerItemGst: Set "hasPerItemGst": true ONLY when the item table has a GST% / Tax% column beside each product, and put each row's exact GST% in gstRate (0, 3, 5, 12, 18, 28 — no % sign). When item rows do NOT have a GST% column (GST is only printed after Subtotal), set "hasPerItemGst": false, set every row's gstRate to null, and fill the summary tax rates (e.g. CGST @ 9% + SGST @ 9% -> cgstRate: 9, sgstRate: 9, summaryGstRate: 18; CGST @ 2.5% + SGST @ 2.5% -> cgstRate: 2.5, sgstRate: 2.5, summaryGstRate: 5; IGST @ 12% -> igstRate: 12, summaryGstRate: 12; no tax -> summaryGstRate: 0). NEVER guess 18 when no tax or a different slab is shown.
+- Dates: Convert dates (DD/MM/YYYY, DD-MMM-YYYY, etc.) to ISO YYYY-MM-DD.
+- Missing values: "" for strings, 0 for numeric amounts, null for missing gstRate/summaryGstRate, [] for empty arrays. Do not invent data.`;
 
 async function generate(parts, apiKey) {
   const key = apiKey || (await getApiKey());
@@ -130,8 +148,14 @@ async function readDocument(prompt, fileBuffer, mimeType) {
   return safeParseJson(text);
 }
 
-/** Purchase bill → fields for review. Nothing is posted until the user saves. */
-export const parsePurchasePdf = (buf, mimeType) => readDocument(EXTRACTION_PROMPT, buf, mimeType);
+/** Purchase bill → normalized, math-reconciled fields for review. Nothing is posted until the user saves. */
+export async function parsePurchasePdf(buf, mimeType, buyerContext = {}) {
+  const buyerNote = (buyerContext.companyName || buyerContext.companyGst)
+    ? `\n\nContext: The BUYER receiving this invoice is "${buyerContext.companyName || ""}"${buyerContext.companyGst ? ` (GSTIN: ${buyerContext.companyGst})` : ""}. Extract the OTHER party (Seller/Vendor) as supplierName and supplierGst.`
+    : "";
+  const raw = await readDocument(EXTRACTION_PROMPT + buyerNote, buf, mimeType);
+  return reconcileExtractedPurchase(raw, buyerContext);
+}
 
 /** Cheap round trip to prove a key works. */
 export async function testApiKey(key) {

@@ -43,7 +43,8 @@ export async function POST(req) {
         })),
         supplierStateCode,
         recipientStateCode,
-        invoiceDiscount: data.discount || 0
+        invoiceDiscount: data.discount || 0,
+        roundToRupee: Boolean(body.roundToRupee)
       });
       const paidNow = Number(data.amountPaid) || 0;
       const isDraft = data.status === "Draft";
