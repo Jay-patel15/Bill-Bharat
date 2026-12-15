@@ -47,19 +47,23 @@ export async function POST(req) {
         ? [...baseCalcItems, { name: "Transport / Freight Charges", quantity: 1, sellingPrice: extraCharges, gstRate: extraGstRate, discount: 0 }]
         : baseCalcItems;
 
+      const hasTaxOverride = isGstCompany(company)
+        && [data.cgstAmt, data.sgstAmt, data.igstAmt].some((v) => v !== null && v !== undefined);
       const computed = computeInvoice({
         items: calcItems,
         supplierStateCode,
         recipientStateCode,
         invoiceDiscount: data.discount || 0,
-        roundToRupee: (extraCharges > 0 && !extraChargesTaxable) ? false : Boolean(body.roundToRupee)
+        roundToRupee: hasTaxOverride || data.roundOffAmt != null ? false : Boolean(body.roundToRupee),
+        taxOverride: hasTaxOverride ? { cgst: data.cgstAmt ?? 0, sgst: data.sgstAmt ?? 0, igst: data.igstAmt ?? 0 } : null,
+        roundOffOverride: data.roundOffAmt != null ? data.roundOffAmt : null
       });
       const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
       const finalSubtotal = (extraCharges > 0 && !extraChargesTaxable)
         ? r2(computed.subtotal + extraCharges)
         : computed.subtotal;
       const finalTotal = (extraCharges > 0 && !extraChargesTaxable)
-        ? (Boolean(body.roundToRupee) ? Math.round(computed.grandTotal + extraCharges) : r2(computed.grandTotal + extraCharges))
+        ? (data.roundOffAmt == null && Boolean(body.roundToRupee) ? Math.round(computed.grandTotal + extraCharges) : r2(computed.grandTotal + extraCharges))
         : computed.grandTotal;
       const paidNow = Number(data.amountPaid) || 0;
       const isDraft = data.status === "Draft";

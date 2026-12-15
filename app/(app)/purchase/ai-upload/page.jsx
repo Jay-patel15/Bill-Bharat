@@ -89,7 +89,6 @@ export default function AiUploadPage() {
 
       const d = json.data || {};
       const printedTotal = Number(d.printedTotal) || 0;
-      const roundToRupee = Math.abs(Number(d.roundOff) || 0) > 0.001 || (printedTotal > 0 && Math.abs(Math.round(printedTotal) - printedTotal) < 0.01);
 
       const normalized = {
         supplierName: d.supplierName || "",
@@ -101,7 +100,12 @@ export default function AiUploadPage() {
         invoiceDiscount: Number(d.invoiceDiscount) || 0,
         extraCharges: Number(d.extraCharges) || 0,
         extraChargesTaxable: Boolean(d.extraChargesTaxable),
-        roundToRupee,
+        // Exact printed amounts from the bill — editable below, never silently recomputed.
+        cgstAmt: Number(d.printedCgst) || 0,
+        sgstAmt: Number(d.printedSgst) || 0,
+        igstAmt: Number(d.printedIgst) || 0,
+        roundOffAmt: Number(d.roundOff) || 0,
+        printedCgst: Number(d.printedCgst) || 0,
         printedTotal,
         printedSubtotal: Number(d.printedSubtotal) || 0,
         printedTax: Number(d.printedTax) || 0,
@@ -120,6 +124,8 @@ export default function AiUploadPage() {
             unit: it.unit || "PCS",
             purchasePrice: Number(it.purchasePrice) || 0,
             gstRate: it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== "" ? Number(it.gstRate) : 0,
+            // Printed/edited amount stays independent of Rate/Qty/Discount edits.
+            lineAmount: it.lineAmount !== undefined && it.lineAmount !== null && it.lineAmount !== "" ? Number(it.lineAmount) : undefined,
             discount: Number(it.discount) || 0,
             discountMode: it.discountMode === "percent" ? "percent" : "flat",
             discountValue: Number(it.discountValue ?? it.discount) || 0
@@ -158,20 +164,18 @@ export default function AiUploadPage() {
       supplierStateCode: gstStateFromGstin(parsed.supplierGst),
       recipientStateCode: active?.stateCode || gstStateFromGstin(active?.gstNumber),
       invoiceDiscount: Number(parsed.invoiceDiscount) || 0,
-      roundToRupee: extra > 0 && !extraTaxable ? false : Boolean(parsed.roundToRupee)
+      // Exact printed (editable) tax + round-off win over per-line recomputation.
+      taxOverride: gstOn ? { cgst: parsed.cgstAmt || 0, sgst: parsed.sgstAmt || 0, igst: parsed.igstAmt || 0 } : null,
+      roundOffOverride: parsed.roundOffAmt ?? 0
     });
 
     if (extra > 0 && !extraTaxable) {
-      const subtotalWithExtra = round2(rawComputed.subtotal + extra);
-      const grandBeforeRound = round2(rawComputed.grandTotal + extra);
-      const grandTotal = parsed.roundToRupee ? Math.round(grandBeforeRound) : grandBeforeRound;
       return {
         ...rawComputed,
         items: rawComputed.items,
         itemsSubtotal: rawComputed.subtotal,
-        subtotal: subtotalWithExtra,
-        roundOff: round2(grandTotal - grandBeforeRound),
-        grandTotal,
+        subtotal: round2(rawComputed.subtotal + extra),
+        grandTotal: round2(rawComputed.grandTotal + extra),
         extraGstRate: 0
       };
     }
@@ -230,7 +234,10 @@ export default function AiUploadPage() {
           extraCharges: Number(parsed.extraCharges) || 0,
           extraChargesTaxable: Boolean(parsed.extraChargesTaxable),
           extraChargesGstRate: computed?.extraGstRate || 0,
-          roundToRupee: Boolean(parsed.roundToRupee),
+          cgstAmt: gstOn ? (Number(parsed.cgstAmt) || 0) : null,
+          sgstAmt: gstOn ? (Number(parsed.sgstAmt) || 0) : null,
+          igstAmt: gstOn ? (Number(parsed.igstAmt) || 0) : null,
+          roundOffAmt: Number(parsed.roundOffAmt) || 0,
           amountPaid: 0,
           notes: parsed.notes || "",
           status: asDraft ? "Pending" : "Unpaid",
@@ -491,7 +498,16 @@ export default function AiUploadPage() {
                   <Select
                     className="h-8 w-28"
                     value={parsed.billGstRate ?? 0}
-                    onChange={(e) => setParsed({ ...parsed, billGstRate: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const rate = Number(e.target.value) || 0;
+                      const base = computed?.itemsSubtotal ?? computed?.subtotal ?? 0;
+                      const half = round2((base * rate) / 200);
+                      setParsed({
+                        ...parsed, billGstRate: rate,
+                        cgstAmt: interstate ? 0 : half, sgstAmt: interstate ? 0 : half,
+                        igstAmt: interstate ? round2((base * rate) / 100) : 0
+                      });
+                    }}
                   >
                     {[...new Set([...GST_SLABS, Number(parsed.billGstRate || 0)])].sort((a, b) => a - b).map((r) => (
                       <option key={r} value={r}>{r}%</option>
@@ -500,20 +516,21 @@ export default function AiUploadPage() {
                 </div>
               )}
               {gstOn && (interstate
-                ? <Row label="IGST" value={formatINR(computed?.igst || 0)} />
-                : (<><Row label="CGST" value={formatINR(computed?.cgst || 0)} /><Row label="SGST" value={formatINR(computed?.sgst || 0)} /></>))}
+                ? <TaxAmtRow label="IGST (₹)" value={parsed.igstAmt} onChange={(v) => setParsed({ ...parsed, igstAmt: v })} />
+                : (<>
+                    <TaxAmtRow label="CGST (₹)" value={parsed.cgstAmt} onChange={(v) => setParsed({ ...parsed, cgstAmt: v })} />
+                    <TaxAmtRow label="SGST (₹)" value={parsed.sgstAmt} onChange={(v) => setParsed({ ...parsed, sgstAmt: v })} />
+                  </>))}
+              {gstOn && <div className="text-[11px] text-muted-foreground">Exact printed tax from the bill — edit if you change items, rates or discount.</div>}
               {gstOn && <Row label="Total Tax (GST)" value={formatINR(totalTax)} />}
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    className="h-3.5 w-3.5 accent-primary"
-                    checked={Boolean(parsed.roundToRupee)}
-                    onChange={(e) => setParsed({ ...parsed, roundToRupee: e.target.checked })}
-                  />
-                  Round total to ₹1
-                </label>
-                <span>{Boolean(computed?.roundOff) ? formatINR(computed.roundOff) : "₹0.00"}</span>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-muted-foreground whitespace-nowrap">Round Off (₹)</label>
+                <Input
+                  type="number" step="any"
+                  className="h-8 w-32 text-right"
+                  value={parsed.roundOffAmt ?? 0}
+                  onChange={(e) => setParsed({ ...parsed, roundOffAmt: Number(e.target.value) })}
+                />
               </div>
               <div className="border-t pt-2 mt-2 flex items-baseline justify-between">
                 <span className="font-semibold">Total Amount</span>
@@ -555,7 +572,10 @@ export default function AiUploadPage() {
 }
 
 function ItemCard({ item, computed, gstOn, showItemGst, inventory, onChange, onRemove }) {
-  const lineAmount = round2(Math.max(0, (Number(item.quantity) || 0) * (Number(item.purchasePrice) || 0) - (Number(item.discount) || 0)));
+  // Explicit printed/typed amount wins; fallback only for manually added rows.
+  const lineAmount = item.lineAmount !== undefined && item.lineAmount !== null && item.lineAmount !== ""
+    ? Number(item.lineAmount) || 0
+    : round2(Math.max(0, (Number(item.quantity) || 0) * (Number(item.purchasePrice) || 0) - (Number(item.discount) || 0)));
   return (
     <div className="rounded-md border-2 border-slate-300 p-3 space-y-2 bg-background shadow-sm">
       <div className="flex flex-col gap-2 mb-2 border-b pb-3">
@@ -673,6 +693,15 @@ function LabeledMini({ label, className = "", children }) {
 
 function Row({ label, value }) {
   return <div className="flex justify-between"><span className="text-muted-foreground">{label}</span><span>{value}</span></div>;
+}
+
+function TaxAmtRow({ label, value, onChange }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <label className="text-xs text-muted-foreground whitespace-nowrap">{label}</label>
+      <Input type="number" min={0} step="any" className="h-8 w-32 text-right" value={value ?? 0} onChange={(e) => onChange(Number(e.target.value))} />
+    </div>
+  );
 }
 
 function SearchableSelect({ options, value, onChange, placeholder }) {

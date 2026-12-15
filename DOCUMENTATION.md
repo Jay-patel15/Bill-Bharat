@@ -199,7 +199,7 @@ Dates print as dd/mm/yyyy. **Long bills continue automatically:** each full page
 | **Backup & Restore** | *Extra backup folders*: up to 5 folders (one per line) that get a copy of every backup; *Save folders* tests that each can be written and makes a first copy. *Back up now* backs up to the backups folder and every extra folder. *Download a copy* saves one `.db` file wherever you choose. *Restore from file…* checks the file and saves the current books before replacing them. See [Keeping backups safe](#keeping-backups-safe-windows-crash-or-drive-reset). |
 | **Updates** | *Check for updates* (desktop app only; a browser shows a note instead of the button). It asks GitHub for the newest published release. If that release is newer than this version, it asks you to confirm, downloads the installer, installs it silently and restarts BillBharat. Your books are not changed: the server copies them to the backups folder first when a new version starts. This is the only time the app contacts the internet for updates. The portable exe cannot update itself. How releases are published: section 6, *Releasing an update*. |
 | **Reset (erase all books)** | *Reset all books…* asks for your **login password**, then deletes every company with its customers, items, invoices, purchases, payments, ledger, audit log, invoice templates, logo and uploaded bills. Kept: your login, the AI key and backup folders. A full backup `before_reset_<time>.db` is saved first, so *Restore from file…* undoes it. A wrong password erases nothing. |
-| **Gemini AI bill reader** | Optional. Paste a key from aistudio.google.com/app/apikey to let the AI read purchase bills (PDF, JPG, PNG, WebP). Stored encrypted on this PC. Without it, everything works by hand. |
+| **Gemini AI bill reader** | Optional. Paste a key from aistudio.google.com/app/apikey to let the AI read purchase bills (PDF, JPG, PNG, WebP). Stored encrypted on this PC. Without it, everything works by hand. In the review screen, the CGST/SGST/IGST and Round Off amounts printed on the bill are shown as editable ₹ fields and used exactly as printed; each item's Amount (₹) is independent of its Rate, Qty and Discount. |
 | **Login & session duration** | Choose how many days a sign-in stays active (`1`, `3`, `7`, `15`, `30`, `90`, or custom days up to `3650`), or pick **None (Don't ask for login)** so the app opens directly without asking for a password. |
 | **Recovery code** | Makes a new recovery code and shows it once; the old one stops working. |
 | **Product master names** | Names the AI reader maps supplier wording onto. Type one per line, or *Import CSV*: the column headed `name` (or `product`, `item`), else the first column. Names already listed, and names repeated in the file, are skipped and counted. |
@@ -472,6 +472,14 @@ The Daily Book (cash book), the expense manager, the manual cash vouchers and th
 ---
 
 ## 10. Changes
+
+### Version 1.0.12
+
+**Fixed**
+
+- **AI Purchase Reader exact printed tax & round-off (`lib/gst.js`, `lib/purchase-ocr.js`, `services/ai/gemini_service.js`, `app/(app)/purchase/ai-upload/page.jsx`, `app/api/purchases/route.js`, `lib/validations.js`, `scripts/test-purchase-ocr.mjs`):** the review page now keeps the exact CGST/SGST/IGST and Round Off amounts printed on the bill as editable ₹ fields and applies them via `taxOverride`/`roundOffOverride` in `computeInvoice` (same on the server when saving), instead of dropping them and recomputing tax per line — which drifted from the printed total and capped Confidence % at 60 even with a company GSTIN set in Settings. Changing the bill-level GST % recomputes those amounts from the taxable subtotal; manual purchase entry is unaffected.
+- **Rate and Amount independent (`lib/purchase-ocr.js`, `lib/gst.js`):** `patchItemForAmount` now sets only the item's explicit `lineAmount`, which `computeLine` treats as the taxable value; editing Amount no longer changes Rate/Discount, and editing Rate/Qty/Discount no longer overwrites a printed/typed amount (the Qty×Rate−Disc fallback applies only to manually added rows). `lineAmount` is preserved through validation and saving.
+- **Gemini free-model fallback (`services/ai/gemini_service.js`):** model chain is now `GEMINI_MODEL` (if set) → `gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`, falling through on quota/unavailable/timeout errors; the nonexistent placeholder model names were removed.
 
 ### Version 1.0.11
 

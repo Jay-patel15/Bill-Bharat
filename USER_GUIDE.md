@@ -137,7 +137,7 @@ Open **Settings** from the left menu.
 | **Recovery code** | Makes a new recovery code and shows it once. The old code stops working. Write the new one down. |
 | **Updates** | *Check for updates* looks for a newer BillBharat. If there is one, you confirm, it downloads, installs and restarts. Your books are kept. Needs internet only at that moment. The portable version cannot update itself; download the new installer. |
 | **Product master names** | One name per line. The AI purchase reader uses these to match supplier item names. |
-| **Gemini AI bill reader** | Optional. Paste a key from Google AI Studio to let the AI read purchase bills. The key is stored encrypted on this computer. The AI needs internet only while it reads a bill. |
+| **Gemini AI bill reader** | Optional. Paste a key from Google AI Studio to let the AI read purchase bills. The key is stored encrypted on this computer. The AI needs internet only while it reads a bill. On the review screen you can correct everything: CGST/SGST/IGST and Round Off are taken exactly as printed on the bill (edit them if you change items), and each item's Amount can be typed independently of its Rate. |
 | **Backup & Restore** | Back up now, pick extra backup folders (pen drive, Google Drive, OneDrive, Dropbox), and restore from a file. |
 | **Reset (erase all books)** | Deletes every company and its records. It asks for your password and saves a backup first. Use it only to start again. |
 

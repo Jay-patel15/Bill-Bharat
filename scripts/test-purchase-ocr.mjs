@@ -142,6 +142,8 @@ const noDiscItem = { quantity: 128, purchasePrice: 161.54, discount: 0, discount
 const editedRatePatch = patchItemForAmount(noDiscItem, 20677.10);
 const noDiscAfterEdit = { ...noDiscItem, ...editedRatePatch };
 assert.equal(noDiscAfterEdit.discount, 0);
+assert.equal(noDiscAfterEdit.purchasePrice, 161.54, "amount edit must not change Rate");
+assert.equal(box6AfterDiscEdit.discount, box6.discount, "amount edit must not change Discount");
 assert.equal(
   computeInvoice({
     items: [{ ...noDiscAfterEdit, sellingPrice: noDiscAfterEdit.purchasePrice }],
@@ -177,5 +179,18 @@ assert.equal(freightBill.items.length, 1);
 assert.ok(calcExtractionConfidence(freightBill, 865294) < 75);
 assert.ok(calcExtractionConfidence(freightBill, 735681) <= 60);
 assert.equal(calcExtractionConfidence(freightBill, 867677), 100);
+
+// 9. Exact printed tax + round-off override: totals match the bill exactly, confidence 100 (not capped at 60).
+const exactCalc = computeInvoice({
+  items: rec.items.map((i) => ({ ...i, sellingPrice: i.purchasePrice })),
+  supplierStateCode: "27",
+  recipientStateCode: "27",
+  taxOverride: { cgst: rec.printedCgst, sgst: rec.printedSgst, igst: rec.printedIgst },
+  roundOffOverride: rec.roundOff
+});
+assert.equal(exactCalc.cgst, 4508.15);
+assert.equal(exactCalc.sgst, 4508.15);
+assert.equal(exactCalc.grandTotal, 59107);
+assert.equal(calcExtractionConfidence(rec, exactCalc.grandTotal), 100);
 
 console.log("purchase ocr: all checks passed");
